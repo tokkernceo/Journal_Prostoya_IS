@@ -1,0 +1,14 @@
+.gradle/
+.gradle-user-home/
+build/
+bin/
+.idea/
+*.iml
+
+/data/downtime_journal.json
+
+/report.csv
+/report.txt
+/report.json
+
+*.docx

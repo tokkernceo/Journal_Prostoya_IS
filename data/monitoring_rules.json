@@ -1,0 +1,30 @@
+{
+  "notificationMarkerPattern": "^\\s*!?\\[?\\s*(?:🔧|⚠️)(?:\\s*\\]\\([^)]*\\))?.*$",
+  "hostPattern": "(?iu)(?:хост|host)\\s*:\\s*(?:\\[(?<linked>[^\\]]+)\\]\\([^)]+\\)|(?<plain>[^\\s,;]+))",
+  "hostLinkedGroup": "linked",
+  "hostPlainGroup": "plain",
+  "severityPattern": "(?iu)(?:серьёзность|серьезность|severity)\\s*:\\s*(?<value>[^\\s,;]+)",
+  "severityValueGroup": "value",
+  "problemIdPattern": "(?iu)id\\s+проблемы\\s*:\\s*(?<value>\\d+)",
+  "problemIdValueGroup": "value",
+  "restoredAtPattern": "(?iu)дата\\s+восстановления\\s*:\\s*(?<value>\\d{4}\\.\\d{2}\\.\\d{2}\\s+\\d{2}:\\d{2}:\\d{2})",
+  "restoredAtValueGroup": "value",
+  "eventDatePattern": "(?iu)(?:^|\\s)дата\\s*:\\s*(?<value>\\d{4}\\.\\d{2}\\.\\d{2}\\s+\\d{2}:\\d{2}:\\d{2})",
+  "eventDateValueGroup": "value",
+  "durationPattern": "(?iu)решено\\s+за\\s+(?:(?<days>\\d+)d\\s*)?(?:(?<hours>\\d+)h\\s*)?(?:(?<minutes>\\d+)m\\s*)?(?:(?<seconds>\\d+)s)?",
+  "durationCaptureGroups": {
+    "days": "days",
+    "hours": "hours",
+    "minutes": "minutes",
+    "seconds": "seconds"
+  },
+  "durationUnitSeconds": {
+    "days": 86400,
+    "hours": 3600,
+    "minutes": 60,
+    "seconds": 1
+  },
+  "ipAddressPattern": "(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)",
+  "dateTimeFormat": "yyyy.MM.dd HH:mm:ss",
+  "ignoreIpHosts": true
+}

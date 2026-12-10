@@ -1,0 +1,8 @@
+{
+  "defaultStatusId": "OPEN",
+  "closedStatusId": "CLOSED",
+  "statuses": [
+    { "id": "OPEN", "label": "Открыт" },
+    { "id": "CLOSED", "label": "Закрыт" }
+  ]
+}

@@ -1,0 +1,50 @@
+classDiagram
+    class DowntimeJournalApp
+    class MainFrame
+    class JournalObserver
+    class JournalService
+    class DowntimeIncident
+    class TriggerService
+    class TriggerMatchingService
+    class KeywordMatchingStrategy
+    class PhraseMatchingStrategy
+    class WordPrefixMatchingStrategy
+    class RuleSelectionStrategy
+    class FirstMatchingRuleSelectionStrategy
+    class MostSpecificRuleSelectionStrategy
+    class MessageHandler
+    class EmptyMessageFilter
+    class TriggerFilterHandler
+    class ComponentClassifierHandler
+    class ParserStrategy
+    class MessengerChatParser
+    class PlainLineParser
+    class MonitoringMessageParser
+    class EventTypeService
+    class IncidentStatusService
+    class JsonJournalStorage
+
+    JournalObserver <|.. MainFrame
+    KeywordMatchingStrategy <|.. PhraseMatchingStrategy
+    KeywordMatchingStrategy <|.. WordPrefixMatchingStrategy
+    RuleSelectionStrategy <|.. FirstMatchingRuleSelectionStrategy
+    RuleSelectionStrategy <|.. MostSpecificRuleSelectionStrategy
+    MessageHandler <|-- EmptyMessageFilter
+    MessageHandler <|-- TriggerFilterHandler
+    MessageHandler <|-- ComponentClassifierHandler
+    ParserStrategy <|.. MessengerChatParser
+    ParserStrategy <|.. PlainLineParser
+    DowntimeJournalApp ..> MainFrame : создает
+    DowntimeJournalApp ..> JournalService : создает
+    MainFrame --> JournalService : использует
+    JournalService --> JsonJournalStorage : хранит
+    JournalService --> TriggerService : применяет правила
+    JournalService --> ParserStrategy : разбирает сообщения
+    JournalService --> MonitoringMessageParser : извлекает поля мониторинга
+    JournalService --> EventTypeService : назначает тип
+    JournalService --> IncidentStatusService : управляет статусом
+    JournalService --> MessageHandler : запускает цепочку
+    TriggerService --> TriggerMatchingService : сопоставляет
+    TriggerMatchingService --> KeywordMatchingStrategy : выбирает
+    TriggerMatchingService --> RuleSelectionStrategy : выбирает
+    JournalService ..> DowntimeIncident : создает и изменяет

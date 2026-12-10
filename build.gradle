@@ -1,0 +1,25 @@
+plugins {
+    id 'application'
+}
+
+group = 'ru.downtimejournal'
+version = '1.0.0'
+
+repositories { mavenCentral() }
+
+dependencies {
+    implementation 'com.google.code.gson:gson:2.11.0'
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+application { mainClass = 'ru.downtimejournal.DowntimeJournalApp' }
+test {
+    useJUnitPlatform()
+    systemProperty 'java.io.tmpdir', layout.buildDirectory.dir('test-tmp').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('test-tmp').get().asFile.mkdirs() }
+}

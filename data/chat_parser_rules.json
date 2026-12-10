@@ -1,0 +1,34 @@
+{
+  "headers": [
+    {
+      "pattern": "^\\[?(?<day>\\d{1,2})[./-](?<month>\\d{1,2})[./-](?<year>\\d{2,4})(?:,?\\s+)(?<time>\\d{1,2}:\\d{2}(?::\\d{2})?)\\]?\\s*(?:[-–—]\\s*)?(?<sender>[^:]{1,60}):\\s*(?<text>.*)$",
+      "dayGroup": "day",
+      "monthGroup": "month",
+      "yearGroup": "year",
+      "twoDigitYearBase": 2000,
+      "timeGroup": "time",
+      "timeFormat": "H:mm[:ss]",
+      "senderGroup": "sender",
+      "textGroup": "text"
+    },
+    {
+      "pattern": "^\\[?(?<day>\\d{1,2})[./-](?<month>\\d{1,2})[./-](?<year>\\d{2,4})(?:,?\\s+)(?<time>\\d{1,2}:\\d{2}(?::\\d{2})?)\\]?\\s+(?<text>.+)$",
+      "dayGroup": "day",
+      "monthGroup": "month",
+      "yearGroup": "year",
+      "twoDigitYearBase": 2000,
+      "timeGroup": "time",
+      "timeFormat": "H:mm[:ss]",
+      "textGroup": "text"
+    },
+    {
+      "pattern": "^(?<date>\\d{4}-\\d{2}-\\d{2})[ T](?<time>\\d{2}:\\d{2}(?::\\d{2})?)\\s+(?<sender>[^:]{1,60}):\\s*(?<text>.*)$",
+      "dateGroup": "date",
+      "dateFormat": "yyyy-MM-dd",
+      "timeGroup": "time",
+      "timeFormat": "H:mm[:ss]",
+      "senderGroup": "sender",
+      "textGroup": "text"
+    }
+  ]
+}

@@ -1,0 +1,2771 @@
+ПРИЛОЖЕНИЕ В. Листинг исходного кода
+Проект: Журнал учёта технических простоев
+
+
+
+DowntimeJournalApp.java
+
+package ru.downtimejournal;
+
+import ru.downtimejournal.service.*;
+import ru.downtimejournal.storage.*;
+import ru.downtimejournal.ui.MainFrame;
+import ru.downtimejournal.ui.UiTheme;
+import javax.swing.*;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.Properties;
+
+public class DowntimeJournalApp {
+    public static void main(String[] args) {
+        UiTheme.install();
+        Properties config=new Properties();
+        Path configFile=Path.of("data","config.properties");
+        try(Reader reader=Files.newBufferedReader(configFile, StandardCharsets.UTF_8)){config.load(reader);}catch(Exception ignored){ }
+        Path data=Path.of(config.getProperty("data.directory","data"));
+        JsonTriggerStorage triggerStorage=new JsonTriggerStorage(data.resolve("triggers.json"));
+        TriggerService triggers=new TriggerService(triggerStorage);
+        TriggerMatchingService matching=new TriggerMatchingService(new JsonTriggerMatchingSettingsStorage(data.resolve("trigger_matching_settings.json")).load());
+        EventTypeService eventTypes=new EventTypeService(new JsonEventTypeStorage(data.resolve("event_types.json")),new JsonKeywordTypeStorage(data.resolve("keyword_event_types.json")),new JsonEventTypeAliasStorage(data.resolve("event_type_legacy_aliases.json")),matching);
+        triggers.migrateLegacyCategories(new JsonLegacyTriggerTypeStorage(data.resolve("legacy_trigger_type_keys.json")).load(),eventTypes);
+        ObjectGroupService groups=new ObjectGroupService(new JsonObjectGroupStorage(data.resolve("object_groups.json")));
+        triggers.syncGroups(groups.all());
+        IncidentStatusService statuses=new IncidentStatusService(new JsonIncidentStatusStorage(data.resolve("incident_statuses.json")));
+        MonitoringMessageParser monitoringParser=new MonitoringMessageParser(new JsonMonitoringRulesStorage(data.resolve("monitoring_rules.json")).load());
+        ParserStrategy messengerParser=new MessengerChatParser(new JsonMessengerParserRuleStorage(data.resolve("chat_parser_rules.json")).load());
+        JournalService journal=new JournalService(new JsonJournalStorage(data.resolve("downtime_journal.json")),triggers,monitoringParser,messengerParser,eventTypes,statuses,matching);
+        SwingUtilities.invokeLater(()->new MainFrame(journal,triggers,groups,eventTypes,statuses).setVisible(true));
+    }
+}
+
+
+
+DowntimeIncident.java
+
+package ru.downtimejournal.model;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+public class DowntimeIncident {
+    public long id;
+    public LocalDateTime startDateTime;
+    public LocalDateTime endDateTime;
+    public long durationMinutes;
+    public String objectGroup = "";
+    public String objectName = "";
+    public String employeeName = "";
+    public String employeePosition = "";
+    public String cause = "";
+    public String status = "";
+    public String incidentType = "";
+    public String sourceMessage = "";
+    public String hostName = "";
+    public String severity = "";
+    public String problemId = "";
+    public List<String> matchedTriggers = new ArrayList<>();
+
+    public DowntimeIncident() { }
+    public void closeAt(LocalDateTime end) {
+        if (startDateTime == null || end == null || end.isBefore(startDateTime))
+            throw new IllegalArgumentException("Время окончания должно быть не раньше начала.");
+        endDateTime = end;
+        durationMinutes = Duration.between(startDateTime, end).toMinutes();
+    }
+    public String durationText() {
+        if (startDateTime == null && endDateTime == null) return "—";
+        long minutes;
+        if (endDateTime != null && startDateTime != null)
+            minutes = Duration.between(startDateTime, endDateTime).toMinutes();
+        else if (endDateTime != null)
+            minutes = durationMinutes;
+        else
+            minutes = Duration.between(startDateTime, LocalDateTime.now()).toMinutes();
+        long safeMinutes = Math.max(0, minutes);
+        return safeMinutes / 60 + " ч " + safeMinutes % 60 + " мин";
+    }
+}
+
+
+
+IncidentStatusDefinition.java
+
+package ru.downtimejournal.model;
+
+public class IncidentStatusDefinition {
+    public String id;
+    public String label;
+
+    public IncidentStatusDefinition() { }
+    public IncidentStatusDefinition(String id, String label) { this.id = id; this.label = label; }
+    @Override public String toString() { return label; }
+}
+
+
+
+IncidentStatusSettings.java
+
+package ru.downtimejournal.model;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class IncidentStatusSettings {
+    public String defaultStatusId;
+    public String closedStatusId;
+    public List<IncidentStatusDefinition> statuses = new ArrayList<>();
+}
+
+
+
+MessengerHeaderRule.java
+
+package ru.downtimejournal.model;
+
+public class MessengerHeaderRule {
+    public String pattern;
+    public String dateGroup;
+    public String dateFormat;
+    public String dayGroup;
+    public String monthGroup;
+    public String yearGroup;
+    public int twoDigitYearBase;
+    public String timeGroup;
+    public String timeFormat;
+    public String senderGroup;
+    public String textGroup;
+}
+
+
+
+MessengerParserRuleSet.java
+
+package ru.downtimejournal.model;
+
+import java.util.List;
+
+public class MessengerParserRuleSet {
+    public List<MessengerHeaderRule> headers;
+}
+
+
+
+MonitoringRuleSet.java
+
+package ru.downtimejournal.model;
+
+import java.util.Map;
+
+public class MonitoringRuleSet {
+    public String notificationMarkerPattern;
+    public String hostPattern;
+    public String hostLinkedGroup;
+    public String hostPlainGroup;
+    public String severityPattern;
+    public String severityValueGroup;
+    public String problemIdPattern;
+    public String problemIdValueGroup;
+    public String restoredAtPattern;
+    public String restoredAtValueGroup;
+    public String eventDatePattern;
+    public String eventDateValueGroup;
+    public String durationPattern;
+    public Map<String, String> durationCaptureGroups;
+    public Map<String, Long> durationUnitSeconds;
+    public String ipAddressPattern;
+    public String dateTimeFormat;
+    public boolean ignoreIpHosts;
+}
+
+
+
+TriggerMatchingSettings.java
+
+package ru.downtimejournal.model;
+
+public class TriggerMatchingSettings {
+    public String keywordMatchingMode;
+    public String ruleSelectionMode;
+}
+
+
+
+ComponentClassifierHandler.java
+
+package ru.downtimejournal.service;
+
+import java.util.*;
+
+public class ComponentClassifierHandler extends MessageHandler {
+    private final TriggerMatchingService matching;
+
+    public ComponentClassifierHandler(TriggerMatchingService matching) { this.matching = matching; }
+
+    @Override protected void process(MessageContext context) {
+        if (context.ignored || context.incident==null) return;
+        if (context.matchedGroup == null) {
+            String group=classify(context.message.text(),context.triggers,matching);
+            context.incident.objectGroup=group;
+            context.incident.objectName=group;
+        }
+    }
+    public static String classify(String text, Map<String, List<String>> t, TriggerMatchingService matching) {
+        return matching.selectRule(text, t, key -> key.startsWith(TriggerKeys.CLASSIFIER_PREFIX))
+                .map(rule -> rule.key().substring(TriggerKeys.CLASSIFIER_PREFIX.length()))
+                .orElseGet(() -> t.getOrDefault(TriggerKeys.DEFAULT_GROUP,List.of()).stream().findFirst().orElse(""));
+    }
+}
+
+
+
+CsvReportExporter.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Objects;
+
+public final class CsvReportExporter {
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+    private static final String[] HEADERS = {"№ п/п", "Дата и время начала", "Дата и время окончания", "Длительность (ч / мин)", "Объект", "Тип события", "ФИО и должность работника", "Причина простоя"};
+    private CsvReportExporter() { }
+
+    public static String toCsv(List<DowntimeIncident> incidents) {
+        StringBuilder out = new StringBuilder("\uFEFF");
+        appendRow(out, HEADERS);
+        for (int n = 0; n < incidents.size(); n++) {
+            DowntimeIncident i = incidents.get(n);
+            appendRow(out, new String[]{String.valueOf(n + 1), format(i.startDateTime), format(i.endDateTime), i.durationText(),
+                    Objects.toString(i.objectName, ""), Objects.toString(i.incidentType, ""), joinPerson(i), Objects.toString(i.cause, "")});
+        }
+        return out.toString();
+    }
+
+    private static String format(java.time.LocalDateTime value) { return value == null ? "" : value.format(DATE); }
+    private static String joinPerson(DowntimeIncident i) {
+        String name = Objects.toString(i.employeeName, "").trim();
+        String position = Objects.toString(i.employeePosition, "").trim();
+        return name.isEmpty() ? position : position.isEmpty() ? name : name + ", " + position;
+    }
+    private static void appendRow(StringBuilder out, String[] fields) {
+        for (int n = 0; n < fields.length; n++) {
+            if (n > 0) out.append(';');
+            String value = Objects.toString(fields[n], "").replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\r\n");
+            out.append('"').append(value.replace("\"", "\"\"")).append('"');
+        }
+        out.append("\r\n");
+    }
+}
+
+
+
+EmptyMessageFilter.java
+
+package ru.downtimejournal.service;
+
+public class EmptyMessageFilter extends MessageHandler {
+    @Override protected void process(MessageContext context) {
+        context.ignored = context.message.text() == null || context.message.text().isBlank();
+    }
+}
+
+
+
+EventTypeService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.storage.JsonEventTypeStorage;
+import ru.downtimejournal.storage.JsonKeywordTypeStorage;
+import ru.downtimejournal.storage.JsonEventTypeAliasStorage;
+
+import java.util.*;
+
+public class EventTypeService {
+    private final JsonEventTypeStorage typeStorage;
+    private final JsonKeywordTypeStorage keywordStorage;
+    private final TriggerMatchingService matching;
+    private List<String> types;
+    private Map<String, String> keywordTypes;
+
+    public EventTypeService(JsonEventTypeStorage typeStorage, JsonKeywordTypeStorage keywordStorage, JsonEventTypeAliasStorage aliasStorage,
+                            TriggerMatchingService matching) {
+        this.typeStorage = typeStorage;
+        this.keywordStorage = keywordStorage;
+        this.matching = Objects.requireNonNull(matching);
+        types = new ArrayList<>(typeStorage.load());
+        if (types.isEmpty()) throw new IllegalStateException("В data/event_types.json не заданы типы событий.");
+        typeStorage.save(types);
+        keywordTypes = new LinkedHashMap<>();
+        keywordStorage.load().forEach((keyword, type) -> {
+            if (types.contains(type)) keywordTypes.put(normalize(keyword), type);
+        });
+        keywordStorage.save(keywordTypes);
+        legacyAliases = aliasStorage == null ? Map.of() : aliasStorage.load();
+    }
+    private final Map<String,String> legacyAliases;
+
+    public List<String> all() { return List.copyOf(types); }
+    public String defaultType() { return types.get(0); }
+    public String normalizeStoredType(String value) {
+        if (value == null || value.isBlank()) return defaultType();
+        return legacyAliases.getOrDefault(value.toUpperCase(Locale.ROOT), value);
+    }
+
+    public void add(String name) {
+        String value = Objects.requireNonNullElse(name, "").trim();
+        if (value.isBlank()) throw new IllegalArgumentException("Введите название типа события.");
+        if (types.stream().anyMatch(type -> type.equalsIgnoreCase(value))) {
+            throw new IllegalArgumentException("Такой тип события уже существует.");
+        }
+        types.add(value);
+        if (typeStorage != null) typeStorage.save(types);
+    }
+
+    public void remove(String name) {
+        if (defaultType().equals(name)) {
+            throw new IllegalArgumentException("Тип по умолчанию удалить нельзя.");
+        }
+        if (types.remove(name)) {
+            keywordTypes.replaceAll((keyword, type) -> type.equals(name) ? defaultType() : type);
+            persist();
+        }
+    }
+
+    public String typeForKeyword(String keyword) {
+        return keywordTypes.getOrDefault(normalize(keyword), defaultType());
+    }
+
+    public void assign(String keyword, String eventType) {
+        String normalized = normalize(keyword);
+        if (normalized.isBlank()) return;
+        String type = types.stream().filter(value -> value.equalsIgnoreCase(eventType)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Выберите существующий тип события."));
+        keywordTypes.put(normalized, type);
+        persist();
+    }
+
+    public void assignIfMissing(String keyword, String eventType) {
+        if (!normalize(keyword).isBlank() && !keywordTypes.containsKey(normalize(keyword))) assign(keyword, eventType);
+    }
+
+    public String typeForKeywords(Collection<String> keywords) {
+        return matching.selectKeyword(keywords).map(EventTypeService::normalize)
+                .map(keywordTypes::get).filter(Objects::nonNull).orElse(defaultType());
+    }
+    private void persist() {
+        if (typeStorage != null) typeStorage.save(types);
+        if (keywordStorage != null) keywordStorage.save(keywordTypes);
+    }
+    private static String normalize(String value) { return Objects.requireNonNullElse(value, "").trim().toLowerCase(Locale.ROOT); }
+}
+
+
+
+FirstMatchingRuleSelectionStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.util.List;
+import java.util.Optional;
+
+public class FirstMatchingRuleSelectionStrategy implements RuleSelectionStrategy {
+    @Override public Optional<MatchedTriggerRule> select(List<MatchedTriggerRule> candidates) {
+        return candidates.stream().findFirst();
+    }
+}
+
+
+
+IncidentStatusService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.IncidentStatusDefinition;
+import ru.downtimejournal.model.IncidentStatusSettings;
+import ru.downtimejournal.storage.JsonIncidentStatusStorage;
+
+import java.util.*;
+
+public class IncidentStatusService {
+    private final JsonIncidentStatusStorage storage;
+    private final IncidentStatusSettings settings;
+
+    public IncidentStatusService(JsonIncidentStatusStorage storage) {
+        this.storage = Objects.requireNonNull(storage);
+        settings = storage.load();
+        validate(settings);
+    }
+
+    public List<IncidentStatusDefinition> all() {
+        return settings.statuses.stream().map(status -> new IncidentStatusDefinition(status.id, status.label)).toList();
+    }
+    public String defaultStatusId() { return settings.defaultStatusId; }
+    public String closedStatusId() { return settings.closedStatusId; }
+    public boolean isDefault(String statusId) { return Objects.equals(settings.defaultStatusId, statusId); }
+    public boolean isClosed(String statusId) { return Objects.equals(settings.closedStatusId, statusId); }
+    public String label(String statusId) {
+        return settings.statuses.stream().filter(status -> Objects.equals(status.id, statusId))
+                .map(status -> status.label).findFirst().orElse(Objects.toString(statusId, ""));
+    }
+    public boolean contains(String statusId) {
+        return settings.statuses.stream().anyMatch(status -> Objects.equals(status.id, statusId));
+    }
+    public String normalizeStoredStatus(String statusId) { return contains(statusId) ? statusId : defaultStatusId(); }
+
+    public String add(String label) {
+        String normalized = Objects.requireNonNullElse(label, "").trim();
+        if (normalized.isBlank()) throw new IllegalArgumentException("Введите название статуса.");
+        if (settings.statuses.stream().anyMatch(status -> status.label.equalsIgnoreCase(normalized)))
+            throw new IllegalArgumentException("Такой статус уже существует.");
+        String id = UUID.randomUUID().toString();
+        settings.statuses.add(new IncidentStatusDefinition(id, normalized));
+        storage.save(settings);
+        return id;
+    }
+
+    public void setDefault(String id) {
+        requireKnown(id);
+        if (Objects.equals(id, settings.closedStatusId)) throw new IllegalArgumentException("Статус по умолчанию должен отличаться от статуса закрытия.");
+        settings.defaultStatusId = id;
+        storage.save(settings);
+    }
+
+    public void setClosed(String id) {
+        requireKnown(id);
+        if (Objects.equals(id, settings.defaultStatusId)) throw new IllegalArgumentException("Статус закрытия должен отличаться от статуса по умолчанию.");
+        settings.closedStatusId = id;
+        storage.save(settings);
+    }
+
+    public void remove(String id) {
+        if (Objects.equals(id, settings.defaultStatusId) || Objects.equals(id, settings.closedStatusId))
+            throw new IllegalArgumentException("Основной статус и статус закрытия удалить нельзя.");
+        if (settings.statuses.removeIf(status -> Objects.equals(status.id, id))) storage.save(settings);
+    }
+
+    private void requireKnown(String id) {
+        if (!contains(id)) throw new IllegalArgumentException("Выберите существующий статус.");
+    }
+
+    private static void validate(IncidentStatusSettings value) {
+        if (value.statuses == null || value.statuses.isEmpty()) throw new IllegalStateException("В data/incident_statuses.json не заданы статусы.");
+        if (value.defaultStatusId == null || value.closedStatusId == null
+                || value.defaultStatusId.equals(value.closedStatusId)
+                || value.statuses.stream().noneMatch(status -> Objects.equals(status.id, value.defaultStatusId))
+                || value.statuses.stream().noneMatch(status -> Objects.equals(status.id, value.closedStatusId)))
+            throw new IllegalStateException("Проверьте defaultStatusId и closedStatusId в data/incident_statuses.json.");
+        Set<String> ids = new HashSet<>();
+        for (IncidentStatusDefinition status : value.statuses) {
+            if (status.id == null || status.id.isBlank() || status.label == null || status.label.isBlank() || !ids.add(status.id))
+                throw new IllegalStateException("В списке статусов найдена пустая или повторяющаяся запись.");
+        }
+    }
+}
+
+
+
+JournalObserver.java
+
+package ru.downtimejournal.service;
+
+public interface JournalObserver { void journalChanged(); }
+
+
+
+JournalService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import ru.downtimejournal.storage.JsonJournalStorage;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public class JournalService {
+    private final JsonJournalStorage storage;
+    private final TriggerService triggerService;
+    private final MonitoringMessageParser monitoringParser;
+    private final ParserStrategy messengerParser;
+    private final EventTypeService eventTypes;
+    private final IncidentStatusService statuses;
+    private final TriggerMatchingService matching;
+    private final List<JournalObserver> observers = new CopyOnWriteArrayList<>();
+
+    public JournalService(JsonJournalStorage storage, TriggerService triggerService,
+                          MonitoringMessageParser monitoringParser, ParserStrategy messengerParser,
+                          EventTypeService eventTypes, IncidentStatusService statuses, TriggerMatchingService matching) {
+        this.storage = storage;
+        this.triggerService = triggerService;
+        this.monitoringParser = monitoringParser;
+        this.messengerParser = messengerParser;
+        this.eventTypes = eventTypes;
+        this.statuses = statuses;
+        this.matching = matching;
+        for (DowntimeIncident incident : storage.findAll()) {
+            String migratedType = eventTypes.normalizeStoredType(incident.incidentType);
+            String migratedStatus = statuses.normalizeStoredStatus(incident.status);
+            if (!Objects.equals(migratedType, incident.incidentType) || !Objects.equals(migratedStatus, incident.status)) {
+                incident.incidentType = migratedType;
+                incident.status = migratedStatus;
+                storage.save(incident);
+            }
+        }
+    }
+
+    public void addObserver(JournalObserver observer) {
+        observers.add(observer);
+    }
+
+    public List<DowntimeIncident> all() {
+        return storage.findAll();
+    }
+
+    public DowntimeIncident save(DowntimeIncident incident) {
+        if (incident.startDateTime == null) throw new IllegalArgumentException("Укажите дату начала.");
+        if (incident.objectName == null || incident.objectName.isBlank()) throw new IllegalArgumentException("Укажите объект.");
+        if (incident.cause == null || incident.cause.isBlank()) throw new IllegalArgumentException("Укажите причину.");
+        if (incident.status == null || incident.status.isBlank()) incident.status = statuses.defaultStatusId();
+        if (!statuses.contains(incident.status)) throw new IllegalArgumentException("Выберите существующий статус.");
+        if (statuses.isClosed(incident.status)) {
+            if (incident.endDateTime == null || incident.endDateTime.isBefore(incident.startDateTime)) {
+                throw new IllegalArgumentException("Время окончания должно быть не раньше начала.");
+            }
+            incident.durationMinutes = Duration.between(incident.startDateTime, incident.endDateTime).toMinutes();
+        } else {
+            incident.endDateTime = null;
+            incident.durationMinutes = 0;
+        }
+        if (incident.id <= 0) incident.id = storage.nextId();
+        storage.save(incident);
+        changed();
+        return incident;
+    }
+
+    public void close(long id, LocalDateTime end) {
+        DowntimeIncident incident = all().stream()
+                .filter(item -> item.id == id)
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Запись не найдена."));
+        incident.closeAt(end);
+        incident.status = statuses.closedStatusId();
+        storage.save(incident);
+        changed();
+    }
+
+    public void delete(long id) {
+        storage.delete(id);
+        changed();
+    }
+
+    public ImportAnalysis analyzeMessages(String text, boolean plainLines) {
+        ParserStrategy parser = plainLines ? new PlainLineParser() : messengerParser;
+        List<DowntimeIncident> incidents = new ArrayList<>();
+        List<ParserStrategy.ParsedMessage> unmatched = new ArrayList<>();
+        Map<String, List<String>> triggerSnapshot = triggerService.current();
+        MessageHandler handlerChain = buildMessageHandlerChain();
+
+        for (ParserStrategy.ParsedMessage message : parseMessages(text, parser)) {
+            Optional<DowntimeIncident> found = processMessage(message, triggerSnapshot, handlerChain);
+            if (found.isPresent()) incidents.add(found.get());
+            else if (message.text() != null && !message.text().isBlank() && !monitoringParser.hasIpHost(message.text())) unmatched.add(message);
+        }
+        return new ImportAnalysis(List.copyOf(incidents), List.copyOf(unmatched));
+    }
+
+    private List<ParserStrategy.ParsedMessage> parseMessages(String text, ParserStrategy parser) {
+        List<String> notifications = monitoringParser.splitNotifications(text);
+        if (notifications.size() <= 1) return parser.parse(text);
+        LocalDateTime receivedAt = LocalDateTime.now();
+        return notifications.stream()
+                .map(part -> new ParserStrategy.ParsedMessage(receivedAt, "", part))
+                .toList();
+    }
+
+    private Optional<DowntimeIncident> processMessage(
+            ParserStrategy.ParsedMessage message, Map<String, List<String>> triggerSnapshot,
+            MessageHandler handlerChain) {
+        if (monitoringParser.hasIpHost(message.text())) return Optional.empty();
+
+        MessageContext context = new MessageContext(message, triggerSnapshot);
+        handlerChain.handle(context);
+        if (context.ignored || context.incident == null) return Optional.empty();
+
+        monitoringParser.apply(context.incident, message.text());
+        if (context.incident.endDateTime != null) context.incident.status = statuses.closedStatusId();
+        return Optional.of(context.incident);
+    }
+
+    private MessageHandler buildMessageHandlerChain() {
+        EmptyMessageFilter emptyFilter = new EmptyMessageFilter();
+        emptyFilter.then(new TriggerFilterHandler(eventTypes, matching)).then(new ComponentClassifierHandler(matching));
+        return emptyFilter;
+    }
+
+    public int importAndSave(List<DowntimeIncident> incidents) {
+        java.util.Set<String> knownProblemIds = all().stream()
+                .map(incident -> incident.problemId)
+                .filter(problemId -> problemId != null && !problemId.isBlank())
+                .collect(java.util.stream.Collectors.toSet());
+
+        int saved = 0;
+        for (DowntimeIncident incident : incidents) {
+            String problemId = incident.problemId;
+            if (problemId != null && !problemId.isBlank() && !knownProblemIds.add(problemId)) continue;
+            save(incident);
+            saved++;
+        }
+        return saved;
+    }
+
+    public JournalStatistics statistics(Collection<DowntimeIncident> values) {
+        long count = values.size();
+        long open = values.stream().filter(item -> !statuses.isClosed(item.status)).count();
+        long minutes = values.stream().mapToLong(item -> {
+            if (statuses.isClosed(item.status)) return item.durationMinutes;
+            if (item.startDateTime == null) return 0;
+            return Math.max(0, Duration.between(item.startDateTime, LocalDateTime.now()).toMinutes());
+        }).sum();
+        return new JournalStatistics(count, open, minutes);
+    }
+
+    private void changed() {
+        observers.forEach(JournalObserver::journalChanged);
+    }
+
+    public record ImportAnalysis(List<DowntimeIncident> recognized, List<ParserStrategy.ParsedMessage> unmatched) { }
+}
+
+
+
+JournalStatistics.java
+
+package ru.downtimejournal.service;
+
+public record JournalStatistics(long totalIncidents, long openIncidents, long downtimeMinutes) { }
+
+
+
+KeywordMatchingStrategy.java
+
+package ru.downtimejournal.service;
+
+public interface KeywordMatchingStrategy {
+    boolean matches(String text, String keyword);
+}
+
+
+
+MatchedTriggerRule.java
+
+package ru.downtimejournal.service;
+
+import java.util.List;
+
+public record MatchedTriggerRule(String key, List<String> matchedKeywords) { }
+
+
+
+MessageContext.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import java.util.List;
+import java.util.Map;
+
+public class MessageContext {
+    public final ParserStrategy.ParsedMessage message;
+    public final Map<String, List<String>> triggers;
+    public DowntimeIncident incident;
+    public boolean ignored;
+    public String matchedGroup;
+    public MessageContext(ParserStrategy.ParsedMessage message, Map<String, List<String>> triggers) { this.message=message; this.triggers=triggers; }
+}
+
+
+
+MessageHandler.java
+
+package ru.downtimejournal.service;
+
+public abstract class MessageHandler {
+    protected MessageHandler next;
+    public MessageHandler then(MessageHandler handler) { next = handler; return handler; }
+    public final void handle(MessageContext context) {
+        process(context);
+        if (next != null && !context.ignored) next.handle(context);
+    }
+    protected abstract void process(MessageContext context);
+}
+
+
+
+MessengerChatParser.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.MessengerHeaderRule;
+import ru.downtimejournal.model.MessengerParserRuleSet;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class MessengerChatParser implements ParserStrategy {
+    private final List<CompiledHeaderRule> rules;
+
+    public MessengerChatParser(MessengerParserRuleSet ruleSet) {
+        rules = ruleSet.headers.stream().map(CompiledHeaderRule::new).toList();
+    }
+
+    @Override public List<ParsedMessage> parse(String text) {
+        List<ParsedMessage> result = new ArrayList<>();
+        LocalDateTime currentTime = null;
+        String sender = "";
+        StringBuilder body = new StringBuilder();
+        for (String line : (text == null ? "" : text).split("\\R", -1)) {
+            ParsedHeader header = findHeader(line);
+            if (header != null) {
+                if (body.length() > 0) result.add(new ParsedMessage(currentTime, sender, body.toString().trim()));
+                currentTime = header.dateTime;
+                sender = header.sender;
+                body = new StringBuilder(header.text);
+            } else if (body.length() > 0 && !line.isBlank()) {
+                body.append('\n').append(line);
+            } else if (!line.isBlank()) {
+                currentTime = LocalDateTime.now();
+                sender = "";
+                body.append(line);
+            }
+        }
+        if (body.length() > 0) result.add(new ParsedMessage(currentTime, sender, body.toString().trim()));
+        return result;
+    }
+
+    private ParsedHeader findHeader(String line) {
+        for (CompiledHeaderRule rule : rules) {
+            Matcher matcher = rule.pattern.matcher(line.trim());
+            if (!matcher.matches()) continue;
+            try {
+                LocalDate date;
+                String dateValue = group(matcher, rule.source.dateGroup);
+                if (dateValue != null) {
+                    date = LocalDate.parse(dateValue, DateTimeFormatter.ofPattern(rule.source.dateFormat));
+                } else {
+                    int year = Integer.parseInt(group(matcher, rule.source.yearGroup));
+                    if (year < 100) year += rule.source.twoDigitYearBase;
+                    date = LocalDate.of(year, Integer.parseInt(group(matcher, rule.source.monthGroup)),
+                            Integer.parseInt(group(matcher, rule.source.dayGroup)));
+                }
+                LocalTime time = LocalTime.parse(group(matcher, rule.source.timeGroup),
+                        DateTimeFormatter.ofPattern(rule.source.timeFormat));
+                return new ParsedHeader(LocalDateTime.of(date, time),
+                        value(group(matcher, rule.source.senderGroup)), value(group(matcher, rule.source.textGroup)));
+            } catch (DateTimeParseException | NumberFormatException | NullPointerException ignored) { }
+        }
+        return null;
+    }
+
+    private static String group(Matcher matcher, String name) {
+        if (name == null || name.isBlank()) return null;
+        try { return matcher.group(name); }
+        catch (IllegalArgumentException ignored) { return null; }
+    }
+    private static String value(String text) { return text == null ? "" : text; }
+    private record ParsedHeader(LocalDateTime dateTime, String sender, String text) { }
+    private record CompiledHeaderRule(MessengerHeaderRule source, Pattern pattern) {
+        private CompiledHeaderRule(MessengerHeaderRule source) { this(source, Pattern.compile(source.pattern)); }
+    }
+}
+
+
+
+MonitoringMessageParser.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import ru.downtimejournal.model.MonitoringRuleSet;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class MonitoringMessageParser {
+    private final MonitoringRuleSet rules;
+    private final Pattern notificationMarker;
+    private final Pattern hostPattern;
+    private final Pattern severityPattern;
+    private final Pattern problemIdPattern;
+    private final Pattern restoredAtPattern;
+    private final Pattern eventDatePattern;
+    private final Pattern durationPattern;
+    private final Pattern ipAddressPattern;
+    private final DateTimeFormatter dateTimeFormatter;
+
+    public MonitoringMessageParser(MonitoringRuleSet rules) {
+        this.rules = Objects.requireNonNull(rules, "Правила мониторинга не заданы.");
+        validateRules(rules);
+        notificationMarker = compile(rules.notificationMarkerPattern);
+        hostPattern = compile(rules.hostPattern);
+        severityPattern = compile(rules.severityPattern);
+        problemIdPattern = compile(rules.problemIdPattern);
+        restoredAtPattern = compile(rules.restoredAtPattern);
+        eventDatePattern = compile(rules.eventDatePattern);
+        durationPattern = compile(rules.durationPattern);
+        ipAddressPattern = compile(rules.ipAddressPattern);
+        dateTimeFormatter = DateTimeFormatter.ofPattern(rules.dateTimeFormat);
+    }
+
+    public List<String> splitNotifications(String text) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        for (String line : (text == null ? "" : text).split("\\R", -1)) {
+            if (notificationMarker.matcher(line).matches()) {
+                if (current.length() > 0) parts.add(current.toString().trim());
+                current = new StringBuilder(line);
+            } else if (current.length() > 0) {
+                current.append('\n').append(line);
+            }
+        }
+        if (current.length() > 0) parts.add(current.toString().trim());
+        return parts;
+    }
+
+    public boolean hasIpHost(String message) {
+        Matcher matcher = hostPattern.matcher(safe(message));
+        if (!matcher.find()) return false;
+        String host = firstGroup(matcher, rules.hostLinkedGroup, rules.hostPlainGroup);
+        return rules.ignoreIpHosts && host != null && ipAddressPattern.matcher(host.trim()).matches();
+    }
+
+    public void apply(DowntimeIncident incident, String message) {
+        Matcher host = hostPattern.matcher(safe(message));
+        if (host.find()) incident.hostName = firstGroup(host, rules.hostLinkedGroup, rules.hostPlainGroup, "");
+        incident.severity = findValue(severityPattern, message, rules.severityValueGroup);
+        incident.problemId = findValue(problemIdPattern, message, rules.problemIdValueGroup);
+
+        String eventDate = findValue(eventDatePattern, message, rules.eventDateValueGroup);
+        if (!eventDate.isBlank()) incident.startDateTime = parseDate(eventDate, incident.startDateTime);
+
+        String restoredAt = findValue(restoredAtPattern, message, rules.restoredAtValueGroup);
+        Matcher duration = durationPattern.matcher(safe(message));
+        if (restoredAt.isBlank() || !duration.find()) return;
+
+        try {
+            LocalDateTime end = LocalDateTime.parse(restoredAt, dateTimeFormatter);
+            long totalSeconds = 0;
+            for (Map.Entry<String, String> unit : rules.durationCaptureGroups.entrySet()) {
+                String raw = duration.group(unit.getValue());
+                if (raw == null || raw.isBlank()) continue;
+                long count = Long.parseLong(raw);
+                totalSeconds = Math.addExact(totalSeconds, Math.multiplyExact(count, rules.durationUnitSeconds.get(unit.getKey())));
+            }
+            if (totalSeconds <= 0) return;
+            incident.endDateTime = end;
+            incident.startDateTime = end.minusSeconds(totalSeconds);
+            incident.durationMinutes = totalSeconds / 60;
+        } catch (DateTimeParseException | ArithmeticException | NumberFormatException ignored) { }
+    }
+
+    private LocalDateTime parseDate(String value, LocalDateTime fallback) {
+        try { return LocalDateTime.parse(value, dateTimeFormatter); }
+        catch (DateTimeParseException ignored) { return fallback; }
+    }
+
+    private String findValue(Pattern pattern, String text, String group) {
+        Matcher matcher = pattern.matcher(safe(text));
+        return matcher.find() ? firstGroup(matcher, group, null, "") : "";
+    }
+
+    private static String firstGroup(Matcher matcher, String first, String second) {
+        return firstGroup(matcher, first, second, null);
+    }
+
+    private static String firstGroup(Matcher matcher, String first, String second, String fallback) {
+        String value = group(matcher, first);
+        if (value == null) value = group(matcher, second);
+        return value == null ? fallback : value.trim();
+    }
+
+    private static String group(Matcher matcher, String name) {
+        if (name == null || name.isBlank()) return null;
+        try { return matcher.group(name); }
+        catch (IllegalArgumentException ignored) { return null; }
+    }
+
+    private static Pattern compile(String expression) {
+        if (expression == null || expression.isBlank()) throw new IllegalArgumentException("В наборе правил не задано регулярное выражение.");
+        return Pattern.compile(expression);
+    }
+
+    private static void validateRules(MonitoringRuleSet rules) {
+        requireGroup(rules.hostLinkedGroup, "Имя группы связанного хоста не задано.");
+        requireGroup(rules.hostPlainGroup, "Имя группы обычного хоста не задано.");
+        requireGroup(rules.severityValueGroup, "Имя группы серьёзности не задано.");
+        requireGroup(rules.problemIdValueGroup, "Имя группы идентификатора проблемы не задано.");
+        requireGroup(rules.restoredAtValueGroup, "Имя группы даты восстановления не задано.");
+        requireGroup(rules.eventDateValueGroup, "Имя группы даты события не задано.");
+        if (rules.durationCaptureGroups == null || rules.durationCaptureGroups.isEmpty())
+            throw new IllegalArgumentException("Не заданы группы длительности.");
+        if (rules.durationUnitSeconds == null) throw new IllegalArgumentException("Не заданы единицы длительности.");
+        for (String unit : rules.durationCaptureGroups.keySet()) {
+            Long multiplier = rules.durationUnitSeconds.get(unit);
+            if (multiplier == null || multiplier <= 0)
+                throw new IllegalArgumentException("Для единицы длительности не задан множитель: " + unit);
+        }
+        if (rules.dateTimeFormat == null || rules.dateTimeFormat.isBlank())
+            throw new IllegalArgumentException("Не задан формат даты и времени мониторинга.");
+    }
+
+    private static void requireGroup(String value, String message) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException(message);
+    }
+
+    private static String safe(String value) { return value == null ? "" : value; }
+}
+
+
+
+MostSpecificRuleSelectionStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+
+public class MostSpecificRuleSelectionStrategy implements RuleSelectionStrategy {
+    @Override public Optional<MatchedTriggerRule> select(List<MatchedTriggerRule> candidates) {
+        return candidates.stream().max(Comparator.comparingInt(rule -> rule.matchedKeywords().stream()
+                .mapToInt(String::length).max().orElse(0)));
+    }
+}
+
+
+
+ObjectGroupService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.storage.JsonObjectGroupStorage;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+public class ObjectGroupService {
+    private final JsonObjectGroupStorage storage;
+    private final List<String> groups;
+
+    public ObjectGroupService(JsonObjectGroupStorage storage) {
+        this.storage = Objects.requireNonNull(storage);
+        groups = new ArrayList<>(storage.load());
+    }
+
+    public List<String> all() {
+        return List.copyOf(groups);
+    }
+
+    public void add(String name) {
+        String normalized = normalize(name);
+        if (containsIgnoreCase(normalized)) throw new IllegalArgumentException("Такая группа уже есть.");
+        List<String> updated = new ArrayList<>(groups);
+        updated.add(normalized);
+        commit(updated);
+    }
+
+    public void rename(String oldName, String newName) {
+        String normalized = normalize(newName);
+        int index = groups.indexOf(oldName);
+        if (index < 0) throw new IllegalArgumentException("Группа не найдена.");
+        if (groups.stream().anyMatch(group -> !group.equals(oldName) && group.equalsIgnoreCase(normalized)))
+            throw new IllegalArgumentException("Группа с таким названием уже есть.");
+        if (groups.get(index).equals(normalized)) return;
+        List<String> updated = new ArrayList<>(groups);
+        updated.set(index, normalized);
+        commit(updated);
+    }
+
+    public void delete(String name) {
+        if (groups.size() <= 1) throw new IllegalArgumentException("Нельзя удалить последнюю группу.");
+        if (!groups.contains(name)) throw new IllegalArgumentException("Группа не найдена.");
+        List<String> updated = new ArrayList<>(groups);
+        updated.remove(name);
+        commit(updated);
+    }
+
+    private String normalize(String name) {
+        String normalized = Objects.toString(name, "").trim();
+        if (normalized.isEmpty()) throw new IllegalArgumentException("Название группы не может быть пустым.");
+        return normalized;
+    }
+
+    private boolean containsIgnoreCase(String name) {
+        return groups.stream().anyMatch(group -> group.equalsIgnoreCase(name));
+    }
+
+    private void commit(List<String> updated) {
+        storage.save(updated);
+        groups.clear();
+        groups.addAll(updated);
+    }
+}
+
+
+
+ParserStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface ParserStrategy {
+    List<ParsedMessage> parse(String text);
+    record ParsedMessage(LocalDateTime dateTime, String sender, String text) { }
+}
+
+
+
+PhraseMatchingStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.util.Locale;
+
+public class PhraseMatchingStrategy implements KeywordMatchingStrategy {
+    @Override public boolean matches(String text, String keyword) {
+        return text != null && keyword != null && !keyword.isBlank()
+                && text.toLowerCase(Locale.ROOT).contains(keyword.trim().toLowerCase(Locale.ROOT));
+    }
+}
+
+
+
+PlainLineParser.java
+
+package ru.downtimejournal.service;
+
+import java.time.LocalDateTime;
+import java.util.*;
+
+public class PlainLineParser implements ParserStrategy {
+    @Override public List<ParsedMessage> parse(String text) {
+        LocalDateTime now = LocalDateTime.now();
+        return Arrays.stream(text.split("\\R")).map(String::trim).filter(s -> !s.isBlank())
+                .map(s -> new ParsedMessage(now, "", s)).toList();
+    }
+}
+
+
+
+RuleSelectionStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.util.List;
+import java.util.Optional;
+
+public interface RuleSelectionStrategy {
+    Optional<MatchedTriggerRule> select(List<MatchedTriggerRule> candidates);
+}
+
+
+
+TriggerFilterHandler.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import java.util.*;
+
+public class TriggerFilterHandler extends MessageHandler {
+    private final EventTypeService eventTypes;
+    private final TriggerMatchingService matching;
+
+    public TriggerFilterHandler(EventTypeService eventTypes, TriggerMatchingService matching) { this.eventTypes = eventTypes; this.matching = matching; }
+
+    @Override protected void process(MessageContext context) {
+        if (context.ignored) return;
+        ParserStrategy.ParsedMessage m=context.message; Map<String,List<String>> t=context.triggers;
+        List<String> hits = matching.matchingKeywords(m.text(), t.getOrDefault(TriggerKeys.INCIDENT, List.of()));
+        MatchedTriggerRule groupHit = matching.selectRule(m.text(), t, key -> key.startsWith(TriggerKeys.GROUP_PREFIX)).orElse(null);
+        if (hits.isEmpty() && groupHit == null) { context.ignored=true; return; }
+        DowntimeIncident i = new DowntimeIncident(); i.startDateTime = m.dateTime(); i.sourceMessage = m.text(); i.matchedTriggers.addAll(hits);
+        i.cause = m.text();
+        if (groupHit != null) {
+            context.matchedGroup = groupHit.key().substring(TriggerKeys.GROUP_PREFIX.length());
+            i.objectGroup = context.matchedGroup;
+            i.objectName = context.matchedGroup;
+            i.matchedTriggers.addAll(groupHit.matchedKeywords());
+        }
+        i.matchedTriggers = i.matchedTriggers.stream().distinct().toList();
+        i.incidentType = eventTypes.typeForKeywords(i.matchedTriggers);
+        context.incident=i;
+    }
+}
+
+
+
+TriggerKeys.java
+
+package ru.downtimejournal.service;
+
+public final class TriggerKeys {
+    public static final String INCIDENT = "incident";
+    public static final String DEFAULT_GROUP = "defaultGroup";
+    public static final String GROUP_PREFIX = "group:";
+    public static final String CLASSIFIER_PREFIX = "classifier:";
+    private TriggerKeys() { }
+}
+
+
+
+TriggerMatchingService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.model.TriggerMatchingSettings;
+import java.util.*;
+import java.util.function.Predicate;
+
+public class TriggerMatchingService {
+    private final KeywordMatchingStrategy keywordMatcher;
+    private final RuleSelectionStrategy ruleSelector;
+
+    public TriggerMatchingService(TriggerMatchingSettings settings) {
+        Objects.requireNonNull(settings, "Настройки сопоставления не заданы.");
+        keywordMatcher = createMatcher(settings.keywordMatchingMode);
+        ruleSelector = createSelector(settings.ruleSelectionMode);
+    }
+
+    public boolean matches(String text, String keyword) { return keywordMatcher.matches(text, keyword); }
+    public Optional<String> selectKeyword(Collection<String> keywords) {
+        List<MatchedTriggerRule> candidates = keywords.stream().filter(keyword -> keyword != null && !keyword.isBlank())
+                .map(keyword -> new MatchedTriggerRule(keyword, List.of(keyword))).toList();
+        return ruleSelector.select(candidates).map(MatchedTriggerRule::key);
+    }
+    public List<String> matchingKeywords(String text, Collection<String> keywords) {
+        return keywords.stream().filter(keyword -> matches(text, keyword)).toList();
+    }
+    public Optional<MatchedTriggerRule> selectRule(String text, Map<String,List<String>> rules, Predicate<String> category) {
+        List<MatchedTriggerRule> matches = rules.entrySet().stream().filter(entry -> category.test(entry.getKey()))
+                .map(entry -> new MatchedTriggerRule(entry.getKey(), matchingKeywords(text, entry.getValue())))
+                .filter(rule -> !rule.matchedKeywords().isEmpty()).toList();
+        return ruleSelector.select(matches);
+    }
+
+    private static KeywordMatchingStrategy createMatcher(String mode) {
+        if ("WORD_PREFIX".equals(mode)) return new WordPrefixMatchingStrategy();
+        if ("PHRASE".equals(mode)) return new PhraseMatchingStrategy();
+        throw new IllegalArgumentException("Неизвестный режим сопоставления ключевых слов: " + mode);
+    }
+    private static RuleSelectionStrategy createSelector(String mode) {
+        if ("MOST_SPECIFIC".equals(mode)) return new MostSpecificRuleSelectionStrategy();
+        if ("FIRST".equals(mode)) return new FirstMatchingRuleSelectionStrategy();
+        throw new IllegalArgumentException("Неизвестный режим выбора правила: " + mode);
+    }
+}
+
+
+
+TriggerService.java
+
+package ru.downtimejournal.service;
+
+import ru.downtimejournal.storage.JsonTriggerStorage;
+import java.util.*;
+
+public class TriggerService {
+    private final JsonTriggerStorage storage;
+    private Map<String, List<String>> triggers;
+    public TriggerService(JsonTriggerStorage storage) { this.storage = storage; triggers = storage.load(); }
+    public Map<String,List<String>> getTriggers() { Map<String,List<String>> copy=new LinkedHashMap<>(); triggers.forEach((k,v)->copy.put(k,new ArrayList<>(v))); return copy; }
+    public void update(Map<String,List<String>> value) {
+        Optional<String> duplicate = duplicateGroupTrigger(value);
+        if (duplicate.isPresent()) throw new IllegalArgumentException(duplicate.get());
+        commit(copyOf(value));
+    }
+    public void migrateLegacyCategories(Map<String,String> legacyCategories, EventTypeService eventTypes) {
+        Map<String,List<String>> updated = copyOf(triggers);
+        List<String> general = new ArrayList<>(updated.getOrDefault(TriggerKeys.INCIDENT, List.of()));
+        boolean changed = false;
+        for (Map.Entry<String,String> mapping : legacyCategories.entrySet()) {
+            List<String> words = updated.remove(mapping.getKey());
+            if (words == null || words.isEmpty()) continue;
+            general.addAll(words);
+            String type = eventTypes.normalizeStoredType(mapping.getValue());
+            words.forEach(word -> eventTypes.assignIfMissing(word, type));
+            changed = true;
+        }
+        if (changed) {
+            updated.put(TriggerKeys.INCIDENT, general.stream().distinct().toList());
+            update(updated);
+        }
+    }
+    public static List<String> parseLines(String text) {
+        return Arrays.stream(Objects.requireNonNullElse(text, "").split("[,;]|\\R"))
+                .map(String::trim).filter(value -> !value.isBlank()).toList();
+    }
+    public static Optional<String> duplicateGroupTrigger(Map<String,List<String>> values) {
+        Map<String,String> owners = new LinkedHashMap<>();
+        for (Map.Entry<String,List<String>> entry : values.entrySet()) {
+            if (!entry.getKey().startsWith(TriggerKeys.GROUP_PREFIX)) continue;
+            String group = entry.getKey().substring(TriggerKeys.GROUP_PREFIX.length());
+            for (String value : entry.getValue()) {
+                if (value == null || value.isBlank()) continue;
+                String keyword = value.trim();
+                String normalized = keyword.toLowerCase(Locale.ROOT);
+                String previousGroup = owners.putIfAbsent(normalized, group);
+                if (previousGroup != null) {
+                    return Optional.of("Триггер «" + keyword + "» уже указан "
+                            + (previousGroup.equals(group) ? "в этой группе." : "в группе «" + previousGroup + "»."));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+    public Map<String,List<String>> current() {
+        Map<String,List<String>> snapshot=new LinkedHashMap<>();
+        triggers.forEach((key,words)->snapshot.put(key,List.copyOf(words)));
+        return Collections.unmodifiableMap(snapshot);
+    }
+    public static String groupKey(String name) { return TriggerKeys.GROUP_PREFIX + name; }
+    public void ensureGroups(Collection<String> names) {
+        Map<String,List<String>> updated=copyOf(triggers);
+        boolean changed=false;
+        for(String name:names) changed|=updated.putIfAbsent(groupKey(name),new ArrayList<>())==null;
+        if(changed) commit(updated);
+    }
+    public void syncGroups(Collection<String> names) {
+        Map<String,List<String>> updated=copyOf(triggers);
+        Set<String> valid=new HashSet<>();
+        for(String name:names) valid.add(groupKey(name));
+        boolean changed=updated.keySet().removeIf(key->key.startsWith(TriggerKeys.GROUP_PREFIX)&&!valid.contains(key));
+        for(String name:names) changed|=updated.putIfAbsent(groupKey(name),new ArrayList<>())==null;
+        if(changed) commit(updated);
+    }
+    public void renameGroup(String oldName,String newName) {
+        Map<String,List<String>> updated=copyOf(triggers);
+        List<String> old=updated.remove(groupKey(oldName));
+        if(old!=null) {
+            LinkedHashSet<String> merged=new LinkedHashSet<>(updated.getOrDefault(groupKey(newName),List.of()));
+            merged.addAll(old);
+            updated.put(groupKey(newName),new ArrayList<>(merged));
+        }
+        updated.putIfAbsent(groupKey(newName),new ArrayList<>());
+        commit(updated);
+    }
+    public void removeGroup(String name) {
+        Map<String,List<String>> updated=copyOf(triggers);
+        if(updated.remove(groupKey(name))!=null) commit(updated);
+    }
+    private void commit(Map<String,List<String>> updated) { storage.save(updated); triggers=updated; }
+    private static Map<String,List<String>> copyOf(Map<String,List<String>> source) {
+        Map<String,List<String>> copy=new LinkedHashMap<>();
+        source.forEach((key,value)->copy.put(key,new ArrayList<>(value)));
+        return copy;
+    }
+}
+
+
+
+WordPrefixMatchingStrategy.java
+
+package ru.downtimejournal.service;
+
+import java.util.regex.Pattern;
+
+public class WordPrefixMatchingStrategy implements KeywordMatchingStrategy {
+    @Override public boolean matches(String text, String keyword) {
+        if (text == null || keyword == null || keyword.isBlank()) return false;
+        return Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])" + Pattern.quote(keyword.trim()) + "[\\p{L}\\p{N}]*").matcher(text).find();
+    }
+}
+
+
+
+storage/JsonEventTypeAliasStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class JsonEventTypeAliasStorage {
+    private final Path file;
+    public JsonEventTypeAliasStorage(Path file) { this.file = file; }
+    public Map<String,String> load() {
+        return JsonFiles.read(file, new com.google.gson.reflect.TypeToken<Map<String,String>>(){}.getType(), new LinkedHashMap<>());
+    }
+}
+
+
+
+storage/JsonEventTypeStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+public class JsonEventTypeStorage {
+    private final Path file;
+    public JsonEventTypeStorage(Path file) { this.file = file; }
+    public List<String> load() {
+        return JsonFiles.read(file, JsonFiles.listType(String.class), new ArrayList<>());
+    }
+    public void save(List<String> values) { JsonFiles.write(file, values); }
+}
+
+
+
+storage/JsonFiles.java
+
+package ru.downtimejournal.storage;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSerializer;
+import com.google.gson.reflect.TypeToken;
+import java.lang.reflect.Type;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Objects;
+
+final class JsonFiles {
+    static final Gson GSON = new GsonBuilder().setPrettyPrinting()
+            .registerTypeAdapter(LocalDateTime.class,
+                    (JsonSerializer<LocalDateTime>) (value, type, context) -> new JsonPrimitive(value.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)))
+            .registerTypeAdapter(LocalDateTime.class,
+                    (JsonDeserializer<LocalDateTime>) (json, type, context) -> LocalDateTime.parse(json.getAsString(), DateTimeFormatter.ISO_LOCAL_DATE_TIME))
+            .create();
+    private JsonFiles() { }
+
+    static <T> T read(Path file, Type type, T fallback) {
+        try {
+            if (!Files.exists(file)) return fallback;
+            String json = Files.readString(file, StandardCharsets.UTF_8);
+            T value = GSON.fromJson(json, type);
+            return value == null ? fallback : value;
+        } catch (Exception ex) { return fallback; }
+    }
+
+    static void write(Path file, Object value) {
+        Path parent = Objects.requireNonNullElse(file.getParent(), Path.of("."));
+        Path temporary = null;
+        try {
+            Files.createDirectories(parent);
+            temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
+            Files.writeString(temporary, GSON.toJson(value), StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception ex) { throw new IllegalStateException("Не удалось записать " + file, ex); }
+        finally {
+            if (temporary != null) {
+                try { Files.deleteIfExists(temporary); }
+                catch (Exception ignored) { }
+            }
+        }
+    }
+
+    static Type listType(Class<?> element) { return TypeToken.getParameterized(java.util.List.class, element).getType(); }
+}
+
+
+
+storage/JsonIncidentStatusStorage.java
+
+package ru.downtimejournal.storage;
+
+import ru.downtimejournal.model.IncidentStatusSettings;
+import java.nio.file.Path;
+
+public class JsonIncidentStatusStorage {
+    private final Path file;
+    public JsonIncidentStatusStorage(Path file) { this.file = file; }
+    public IncidentStatusSettings load() { return JsonFiles.read(file, IncidentStatusSettings.class, new IncidentStatusSettings()); }
+    public void save(IncidentStatusSettings settings) { JsonFiles.write(file, settings); }
+}
+
+
+
+storage/JsonJournalStorage.java
+
+package ru.downtimejournal.storage;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import java.nio.file.Path;
+import java.util.*;
+
+public class JsonJournalStorage {
+    private final Path file;
+    private final Map<Long, DowntimeIncident> index = new LinkedHashMap<>();
+    public JsonJournalStorage(Path file) { this.file = file; load(); }
+    public synchronized List<DowntimeIncident> findAll() { return new ArrayList<>(index.values()); }
+    public synchronized void save(DowntimeIncident incident) { index.put(incident.id, incident); persist(); }
+    public synchronized void delete(long id) { index.remove(id); persist(); }
+    public synchronized long nextId() { return index.keySet().stream().mapToLong(Long::longValue).max().orElse(0) + 1; }
+    private void load() {
+        List<DowntimeIncident> loaded = JsonFiles.read(file, JsonFiles.listType(DowntimeIncident.class), new ArrayList<DowntimeIncident>());
+        for (DowntimeIncident i : loaded) {
+            if (i == null || i.id <= 0) continue;
+            index.put(i.id, i);
+        }
+    }
+    private void persist() { JsonFiles.write(file, index.values()); }
+}
+
+
+
+storage/JsonKeywordTypeStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class JsonKeywordTypeStorage {
+    private final Path file;
+    public JsonKeywordTypeStorage(Path file) { this.file = file; }
+    public Map<String, String> load() {
+        return JsonFiles.read(file, new com.google.gson.reflect.TypeToken<Map<String, String>>(){}.getType(), new LinkedHashMap<>());
+    }
+    public void save(Map<String, String> values) { JsonFiles.write(file, values); }
+}
+
+
+
+storage/JsonLegacyTriggerTypeStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class JsonLegacyTriggerTypeStorage {
+    private final Path file;
+    public JsonLegacyTriggerTypeStorage(Path file) { this.file = file; }
+    public Map<String,String> load() {
+        return JsonFiles.read(file, new com.google.gson.reflect.TypeToken<Map<String,String>>(){}.getType(), new LinkedHashMap<>());
+    }
+}
+
+
+
+storage/JsonMessengerParserRuleStorage.java
+
+package ru.downtimejournal.storage;
+
+import ru.downtimejournal.model.MessengerParserRuleSet;
+import java.nio.file.Path;
+
+public class JsonMessengerParserRuleStorage {
+    private final Path file;
+    public JsonMessengerParserRuleStorage(Path file) { this.file = file; }
+    public MessengerParserRuleSet load() {
+        MessengerParserRuleSet rules = JsonFiles.read(file, MessengerParserRuleSet.class, null);
+        if (rules == null || rules.headers == null || rules.headers.isEmpty())
+            throw new IllegalStateException("Не удалось прочитать правила разбора чата: " + file);
+        return rules;
+    }
+}
+
+
+
+storage/JsonMonitoringRulesStorage.java
+
+package ru.downtimejournal.storage;
+
+import ru.downtimejournal.model.MonitoringRuleSet;
+import java.nio.file.Path;
+
+public class JsonMonitoringRulesStorage {
+    private final Path file;
+    public JsonMonitoringRulesStorage(Path file) { this.file = file; }
+    public MonitoringRuleSet load() {
+        MonitoringRuleSet rules = JsonFiles.read(file, MonitoringRuleSet.class, null);
+        if (rules == null) throw new IllegalStateException("Не удалось прочитать правила мониторинга: " + file);
+        return rules;
+    }
+}
+
+
+
+storage/JsonObjectGroupStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.*;
+
+public class JsonObjectGroupStorage {
+    private final Path file;
+    public JsonObjectGroupStorage(Path file) { this.file = file; }
+    public List<String> load() {
+        return JsonFiles.read(file, JsonFiles.listType(String.class), new ArrayList<>());
+    }
+    public void save(List<String> groups) { JsonFiles.write(file, groups); }
+}
+
+
+
+storage/JsonTriggerMatchingSettingsStorage.java
+
+package ru.downtimejournal.storage;
+
+import ru.downtimejournal.model.TriggerMatchingSettings;
+import java.nio.file.Path;
+
+public class JsonTriggerMatchingSettingsStorage {
+    private final Path file;
+    public JsonTriggerMatchingSettingsStorage(Path file) { this.file = file; }
+    public TriggerMatchingSettings load() { return JsonFiles.read(file, TriggerMatchingSettings.class, new TriggerMatchingSettings()); }
+}
+
+
+
+storage/JsonTriggerStorage.java
+
+package ru.downtimejournal.storage;
+
+import java.nio.file.Path;
+import java.util.*;
+
+public class JsonTriggerStorage {
+    private final Path file;
+    public JsonTriggerStorage(Path file) { this.file = file; }
+    public Map<String, List<String>> load() {
+        Map<String, List<String>> fallback = new LinkedHashMap<>();
+        for (String key : List.of("incident", "defaultGroup")) fallback.put(key, new ArrayList<>());
+        Map<String, List<String>> loaded = JsonFiles.read(file, new com.google.gson.reflect.TypeToken<Map<String, List<String>>>(){}.getType(), fallback);
+        fallback.forEach((key, value) -> loaded.putIfAbsent(key, value));
+        return loaded;
+    }
+    public void save(Map<String, List<String>> triggers) { JsonFiles.write(file, triggers); }
+}
+
+
+
+ui/EventTypeManagerDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.service.EventTypeService;
+
+import javax.swing.*;
+import java.awt.*;
+
+public class EventTypeManagerDialog extends JDialog {
+    private final EventTypeService eventTypes;
+    private final DefaultListModel<String> model = new DefaultListModel<>();
+    private final JList<String> list = new JList<>(model);
+
+    public EventTypeManagerDialog(Window owner, EventTypeService eventTypes) {
+        super(owner, "Типы событий", ModalityType.APPLICATION_MODAL);
+        this.eventTypes = eventTypes;
+        setLayout(new BorderLayout(8, 8));
+        JPanel content = new JPanel(new BorderLayout(8, 8));
+        content.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        content.add(new JLabel("Добавляйте типы, которые можно назначать ключевым словам."), BorderLayout.NORTH);
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        content.add(new JScrollPane(list), BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JButton add = new JButton("Добавить тип");
+        JButton remove = new JButton("Удалить выбранный");
+        JButton close = new JButton("Готово");
+        add.addActionListener(e -> addType());
+        remove.addActionListener(e -> removeType());
+        close.addActionListener(e -> dispose());
+        buttons.add(add);
+        buttons.add(remove);
+        buttons.add(close);
+        content.add(buttons, BorderLayout.SOUTH);
+        add(content);
+        setSize(440, 360);
+        setLocationRelativeTo(owner);
+        refresh();
+    }
+
+    private void addType() {
+        String value = JOptionPane.showInputDialog(this, "Название нового типа события:", "Добавить тип", JOptionPane.PLAIN_MESSAGE);
+        if (value == null) return;
+        try { eventTypes.add(value); refresh(); }
+        catch (IllegalArgumentException ex) { JOptionPane.showMessageDialog(this, ex.getMessage(), "Тип не добавлен", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void removeType() {
+        String selected = list.getSelectedValue();
+        if (selected == null) return;
+        try { eventTypes.remove(selected); refresh(); }
+        catch (IllegalArgumentException ex) { JOptionPane.showMessageDialog(this, ex.getMessage(), "Тип не удалён", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void refresh() {
+        model.clear();
+        eventTypes.all().forEach(model::addElement);
+    }
+}
+
+
+
+ui/GroupTriggerDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.service.ObjectGroupService;
+import ru.downtimejournal.service.TriggerService;
+import ru.downtimejournal.service.EventTypeService;
+
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.*;
+import java.util.List;
+
+public class GroupTriggerDialog extends JDialog {
+    private final ObjectGroupService groups;
+    private final TriggerService triggers;
+    private final EventTypeService eventTypes;
+    private final Runnable groupsChanged;
+    private final JPanel groupButtons = new JPanel();
+    private final JLabel selectedTitle = new JLabel();
+    private final JLabel validationMessage = new JLabel(" ");
+    private final JPanel keywordRows = new JPanel();
+    private final List<JTextField> keywordFields = new ArrayList<>();
+    private final List<JComboBox<String>> typeFields = new ArrayList<>();
+    private final JButton save = new JButton("Сохранить и закрыть");
+    private final Map<String, List<KeywordDraft>> drafts = new LinkedHashMap<>();
+    private String selectedGroup;
+
+    public GroupTriggerDialog(Window owner, ObjectGroupService groups, TriggerService triggers, EventTypeService eventTypes, Runnable groupsChanged) {
+        super(owner, "Группы и триггеры", ModalityType.APPLICATION_MODAL);
+        this.groups = groups;
+        this.triggers = triggers;
+        this.eventTypes = eventTypes;
+        this.groupsChanged = groupsChanged;
+        Map<String, List<String>> values = triggers.getTriggers();
+        for (String group : groups.all()) drafts.put(group, values.getOrDefault(TriggerService.groupKey(group), List.of()).stream()
+                .flatMap(value -> TriggerService.parseLines(value).stream())
+                .map(keyword -> new KeywordDraft(keyword, eventTypes.typeForKeyword(keyword)))
+                .collect(java.util.stream.Collectors.toCollection(ArrayList::new)));
+
+        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        JPanel sidebar = new JPanel(new BorderLayout(0, 8));
+        sidebar.setBackground(UiTheme.BACKGROUND);
+        sidebar.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 14));
+        JLabel groupsLabel = new JLabel("ГРУППЫ ОБЪЕКТОВ");
+        groupsLabel.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        groupsLabel.setForeground(UiTheme.MUTED);
+        sidebar.add(groupsLabel, BorderLayout.NORTH);
+        groupButtons.setLayout(new BoxLayout(groupButtons, BoxLayout.Y_AXIS));
+        groupButtons.setBackground(UiTheme.BACKGROUND);
+        sidebar.add(new JScrollPane(groupButtons), BorderLayout.CENTER);
+        sidebar.setPreferredSize(new Dimension(245, 400));
+
+        JPanel editor = new JPanel(new BorderLayout(8, 10));
+        editor.setBackground(UiTheme.SURFACE);
+        editor.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(UiTheme.BORDER), BorderFactory.createEmptyBorder(15, 16, 15, 16)));
+        selectedTitle.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        selectedTitle.setForeground(UiTheme.TEXT);
+        JLabel help = new JLabel("Одна фраза в строке. Справа выберите тип события для ключевого слова.");
+        help.setForeground(UiTheme.MUTED);
+        JPanel editorHeader = new JPanel();
+        editorHeader.setOpaque(false);
+        editorHeader.setLayout(new BoxLayout(editorHeader, BoxLayout.Y_AXIS));
+        editorHeader.add(selectedTitle);
+        editorHeader.add(Box.createVerticalStrut(5));
+        editorHeader.add(help);
+        editor.add(editorHeader, BorderLayout.NORTH);
+        JPanel editorBody = new JPanel(new BorderLayout(0, 7));
+        editorBody.setOpaque(false);
+        keywordRows.setLayout(new BoxLayout(keywordRows, BoxLayout.Y_AXIS));
+        keywordRows.setBackground(UiTheme.SURFACE);
+        JScrollPane keywordScroll = new JScrollPane(keywordRows);
+        keywordScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));
+        editorBody.add(keywordScroll, BorderLayout.CENTER);
+        validationMessage.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        validationMessage.setForeground(new Color(180, 55, 45));
+        JButton addKeyword = new JButton("＋ Добавить ключевое слово");
+        addKeyword.setFocusPainted(false);
+        addKeyword.setForeground(UiTheme.ACCENT);
+        addKeyword.addActionListener(e -> addKeywordRow(new KeywordDraft("", eventTypes.defaultType()), true));
+        JButton manageTypes = new JButton("Типы событий");
+        manageTypes.setFocusPainted(false);
+        manageTypes.addActionListener(e -> {
+            saveDraft();
+            new EventTypeManagerDialog(this, eventTypes).setVisible(true);
+            rebuildKeywordRows(drafts.getOrDefault(selectedGroup, List.of()));
+        });
+        JPanel keywordFooter = new JPanel(new BorderLayout(8, 0));
+        keywordFooter.setOpaque(false);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        actions.setOpaque(false);
+        actions.add(manageTypes);
+        actions.add(addKeyword);
+        keywordFooter.add(validationMessage, BorderLayout.CENTER);
+        keywordFooter.add(actions, BorderLayout.EAST);
+        editorBody.add(keywordFooter, BorderLayout.SOUTH);
+        editor.add(editorBody, BorderLayout.CENTER);
+
+        save.setFocusPainted(false);
+        save.addActionListener(e -> finish());
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        footer.setOpaque(false);
+        footer.add(save);
+        editor.add(footer, BorderLayout.SOUTH);
+
+        JPanel content = new JPanel(new BorderLayout(12, 0));
+        content.setBackground(UiTheme.BACKGROUND);
+        content.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        content.add(sidebar, BorderLayout.WEST);
+        content.add(editor, BorderLayout.CENTER);
+        setContentPane(content);
+        rebuildGroupList(groups.all().isEmpty() ? null : groups.all().get(0));
+        setMinimumSize(new Dimension(820, 520));
+        setSize(900, 560);
+        setLocationRelativeTo(owner);
+    }
+
+    private void rebuildGroupList(String select) {
+        groupButtons.removeAll();
+        ButtonGroup selection = new ButtonGroup();
+        for (String name : groups.all()) {
+            JToggleButton button = new JToggleButton(name);
+            button.setHorizontalAlignment(SwingConstants.LEFT);
+            button.setFocusPainted(false);
+            button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+            button.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 8));
+            button.addActionListener(e -> selectGroup(name));
+            button.addMouseListener(new MouseAdapter() {
+                @Override public void mousePressed(MouseEvent e) { showGroupMenu(e, name, button); }
+                @Override public void mouseReleased(MouseEvent e) { showGroupMenu(e, name, button); }
+            });
+            selection.add(button);
+            groupButtons.add(button);
+            if (Objects.equals(name, select)) button.setSelected(true);
+        }
+        JButton add = new JButton("Добавить группу");
+        add.setAlignmentX(Component.LEFT_ALIGNMENT);
+        add.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
+        add.setFocusPainted(false);
+        add.setForeground(UiTheme.ACCENT);
+        add.addActionListener(e -> addGroup());
+        groupButtons.add(Box.createVerticalStrut(7));
+        groupButtons.add(add);
+        groupButtons.revalidate();
+        groupButtons.repaint();
+        if (select != null && groups.all().contains(select)) selectGroup(select);
+        else if (!groups.all().isEmpty()) selectGroup(groups.all().get(0));
+        else {
+            selectedGroup = null;
+            selectedTitle.setText("Добавьте группу");
+            keywordFields.clear();
+            typeFields.clear();
+            keywordRows.removeAll();
+            keywordRows.revalidate();
+            keywordRows.repaint();
+        }
+    }
+
+    private void selectGroup(String name) {
+        saveDraft();
+        selectedGroup = name;
+        selectedTitle.setText(name);
+        rebuildKeywordRows(drafts.getOrDefault(name, List.of()));
+    }
+
+    private void saveDraft() {
+        if (selectedGroup != null) {
+            List<KeywordDraft> values = new ArrayList<>();
+            for (int index = 0; index < keywordFields.size(); index++) {
+                String keyword = keywordFields.get(index).getText().trim();
+                if (!keyword.isBlank()) values.add(new KeywordDraft(keyword, (String) typeFields.get(index).getSelectedItem()));
+            }
+            drafts.put(selectedGroup, values);
+        }
+    }
+
+    private void validateDrafts() {
+        saveDraft();
+        Map<String, List<String>> values = triggers.getTriggers();
+        for (String group : groups.all()) {
+            values.put(TriggerService.groupKey(group), drafts.getOrDefault(group, List.of()).stream().map(KeywordDraft::keyword).toList());
+        }
+        Optional<String> duplicate = keywordFields.stream().map(JTextField::getText)
+                .filter(text -> text.contains(",") || text.contains(";"))
+                .findFirst().map(text -> "Вводите одно ключевое слово или фразу в каждое поле отдельно.")
+                .or(() -> TriggerService.duplicateGroupTrigger(values));
+        validationMessage.setText(duplicate.orElse(" "));
+        save.setEnabled(duplicate.isEmpty());
+    }
+
+    private void rebuildKeywordRows(List<KeywordDraft> values) {
+        keywordRows.removeAll();
+        keywordFields.clear();
+        typeFields.clear();
+        for (KeywordDraft value : values) addKeywordRow(value, false);
+        keywordRows.revalidate();
+        keywordRows.repaint();
+        validateDrafts();
+    }
+
+    private void addKeywordRow(KeywordDraft value, boolean focus) {
+        JPanel row = new JPanel(new BorderLayout(8, 0));
+        row.setOpaque(false);
+        row.setBorder(BorderFactory.createEmptyBorder(5, 7, 5, 7));
+        JTextField field = new JTextField(value.keyword());
+        field.setFont(new Font("Segoe UI", Font.PLAIN, 14));
+        field.setToolTipText("Одно ключевое слово или фраза");
+        JComboBox<String> type = new JComboBox<>(eventTypes.all().toArray(String[]::new));
+        type.setSelectedItem(eventTypes.all().contains(value.eventType()) ? value.eventType() : eventTypes.defaultType());
+        typeFields.add(type);
+        JButton remove = new JButton("Удалить");
+        remove.setFocusPainted(false);
+        remove.addActionListener(e -> {
+            keywordRows.remove(row);
+            keywordFields.remove(field);
+            typeFields.remove(type);
+            keywordRows.revalidate();
+            keywordRows.repaint();
+            validateDrafts();
+        });
+        JPanel rowInput = new JPanel(new BorderLayout(6, 0));
+        rowInput.setOpaque(false);
+        rowInput.add(field, BorderLayout.CENTER);
+        rowInput.add(type, BorderLayout.EAST);
+        type.setPreferredSize(new Dimension(165, type.getPreferredSize().height));
+        row.add(rowInput, BorderLayout.CENTER);
+        row.add(remove, BorderLayout.EAST);
+        keywordFields.add(field);
+        keywordRows.add(row);
+        keywordRows.revalidate();
+        keywordRows.repaint();
+        field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { validateDrafts(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { validateDrafts(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { validateDrafts(); }
+        });
+        if (focus) field.requestFocusInWindow();
+        validateDrafts();
+    }
+
+    private void addGroup() {
+        String name = JOptionPane.showInputDialog(this, "Название новой группы:", "Добавить группу", JOptionPane.PLAIN_MESSAGE);
+        if (name == null) return;
+        try {
+            groups.add(name);
+            triggers.ensureGroups(List.of(name.trim()));
+            drafts.put(name.trim(), new ArrayList<>());
+            groupsChanged.run();
+            rebuildGroupList(name.trim());
+        } catch (Exception ex) { showError(ex); }
+    }
+
+    private void showGroupMenu(MouseEvent event, String name, JToggleButton button) {
+        if (!event.isPopupTrigger()) return;
+        button.setSelected(true);
+        selectGroup(name);
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem rename = new JMenuItem("Переименовать группу");
+        rename.addActionListener(e -> renameGroup(name));
+        JMenuItem delete = new JMenuItem("Удалить группу");
+        delete.addActionListener(e -> deleteGroup(name));
+        menu.add(rename);
+        menu.add(delete);
+        menu.show(button, event.getX(), event.getY());
+    }
+
+    private void renameGroup(String oldName) {
+        String name = JOptionPane.showInputDialog(this, "Новое название группы:", oldName);
+        if (name == null || name.isBlank()) return;
+        try {
+            saveDraft();
+            List<KeywordDraft> value = drafts.remove(oldName);
+            groups.rename(oldName, name);
+            triggers.renameGroup(oldName, name.trim());
+            drafts.put(name.trim(), value == null ? new ArrayList<>() : value);
+            groupsChanged.run();
+            rebuildGroupList(name.trim());
+        } catch (Exception ex) { showError(ex); }
+    }
+
+    private void deleteGroup(String name) {
+        if (JOptionPane.showConfirmDialog(this, "Удалить группу «" + name + "» и её триггеры?", "Удаление группы", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        try {
+            groups.delete(name);
+            triggers.removeGroup(name);
+            drafts.remove(name);
+            groupsChanged.run();
+            rebuildGroupList(null);
+        } catch (Exception ex) { showError(ex); }
+    }
+
+    private void finish() {
+        saveDraft();
+        validateDrafts();
+        if (!save.isEnabled()) {
+            JOptionPane.showMessageDialog(this, validationMessage.getText(), "Повторяющийся триггер", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        Map<String, List<String>> updated = triggers.getTriggers();
+        for (String group : groups.all()) {
+            List<KeywordDraft> list = drafts.getOrDefault(group, List.of());
+            updated.put(TriggerService.groupKey(group), list.stream().map(KeywordDraft::keyword).toList());
+        }
+        try {
+            triggers.update(updated);
+            for (String group : groups.all()) drafts.getOrDefault(group, List.of())
+                    .forEach(keyword -> eventTypes.assign(keyword.keyword(), keyword.eventType()));
+            groupsChanged.run();
+            dispose();
+        } catch (Exception ex) { showError(ex); }
+    }
+
+    private void showError(Exception ex) {
+        JOptionPane.showMessageDialog(this, ex.getMessage(), "Не удалось изменить группу", JOptionPane.ERROR_MESSAGE);
+    }
+
+    private record KeywordDraft(String keyword, String eventType) { }
+}
+
+
+
+ui/ImportDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.model.DowntimeIncident;
+import ru.downtimejournal.service.EventTypeService;
+import ru.downtimejournal.service.ObjectGroupService;
+import ru.downtimejournal.service.TriggerService;
+import javax.swing.*;
+import java.awt.*;
+import java.awt.datatransfer.DataFlavor;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.List;
+
+public class ImportDialog extends JDialog {
+    private final JTextArea text=new JTextArea(18,70); private final JComboBox<String> mode=new JComboBox<>(new String[]{"Чат с датой/именем","Каждая строка — сообщение"});
+    private final ru.downtimejournal.service.JournalService service;
+    private final ObjectGroupService groups;
+    private final TriggerService triggers;
+    private final EventTypeService eventTypes;
+    private List<DowntimeIncident> parsed=List.of(); private boolean accepted;
+    public ImportDialog(Window owner,ru.downtimejournal.service.JournalService service,ObjectGroupService groups,TriggerService triggers,EventTypeService eventTypes){super(owner,"Импорт переписки",ModalityType.APPLICATION_MODAL);this.service=service;this.groups=groups;this.triggers=triggers;this.eventTypes=eventTypes;text.setLineWrap(true);text.setWrapStyleWord(true);text.setBorder(BorderFactory.createEmptyBorder(10,12,10,12));
+        JButton paste=new JButton("Вставить из буфера"),open=new JButton("Открыть .txt"),analyze=new JButton("Распознать и сохранить"),cancel=new JButton("Отмена");
+        paste.addActionListener(e->{try{text.replaceSelection((String)Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor));}catch(Exception ex){JOptionPane.showMessageDialog(this,"Не удалось прочитать буфер обмена.");}});
+        open.addActionListener(e->{JFileChooser c=new JFileChooser();if(c.showOpenDialog(this)==JFileChooser.APPROVE_OPTION){try{text.setText(Files.readString(c.getSelectedFile().toPath(),StandardCharsets.UTF_8));}catch(Exception ex){JOptionPane.showMessageDialog(this,"Не удалось прочитать файл: "+ex.getMessage());}}});
+        analyze.addActionListener(e->analyze());
+        cancel.addActionListener(e->dispose());
+        JPanel top=new JPanel(new FlowLayout(FlowLayout.LEFT,8,8));top.setBorder(BorderFactory.createEmptyBorder(4,8,4,8));top.add(paste);top.add(open);top.add(new JLabel("Формат:"));top.add(mode);
+        JPanel bottom=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,9));bottom.setBorder(BorderFactory.createMatteBorder(1,0,0,0,UiTheme.BORDER));bottom.add(analyze);bottom.add(cancel);
+        setLayout(new BorderLayout(8,8));add(top,BorderLayout.NORTH);add(new JScrollPane(text),BorderLayout.CENTER);add(bottom,BorderLayout.SOUTH);pack();setLocationRelativeTo(owner);
+    }
+    private void analyze(){
+        if(text.getText().isBlank()){JOptionPane.showMessageDialog(this,"Вставьте текст или откройте файл.");return;}
+        var analysis=service.analyzeMessages(text.getText(),mode.getSelectedIndex()==1);
+        parsed=analysis.recognized();
+        if(!analysis.unmatched().isEmpty()){
+            String sample=analysis.unmatched().get(0).text();
+            String prompt=parsed.isEmpty()?"Не найдено ключевых слов для сообщения:\n\n":"Пропущено без совпадений: "+analysis.unmatched().size()+". Первое сообщение:\n\n";
+            int choice=JOptionPane.showConfirmDialog(this,prompt+truncate(sample,300)+"\n\nДобавить правило распознавания?","Обучение правилам",JOptionPane.YES_NO_OPTION,JOptionPane.QUESTION_MESSAGE);
+            if(choice==JOptionPane.YES_OPTION){
+            TriggerTrainingDialog training=new TriggerTrainingDialog(this,sample,groups,triggers,eventTypes);
+            training.setVisible(true);
+                if(training.accepted()){analyze();return;}
+            }
+        }
+        if(parsed.isEmpty()){JOptionPane.showMessageDialog(this,"Инциденты по триггерам не найдены.");return;}
+        showPreview();
+    }
+    private static String truncate(String value,int limit){return value.length()<=limit?value:value.substring(0,limit)+"…";}
+    private void showPreview(){
+        if(parsed.isEmpty())return;
+        String[] columns={"Время начала","Объект","Тип события","Триггеры","Сообщение"};Object[][] data=new Object[parsed.size()][5];
+        for(int n=0;n<parsed.size();n++){DowntimeIncident i=parsed.get(n);data[n]=new Object[]{i.startDateTime,i.objectName,i.incidentType,String.join(", ",i.matchedTriggers),i.sourceMessage};}
+        JTable table=new JTable(data,columns);table.setAutoResizeMode(JTable.AUTO_RESIZE_LAST_COLUMN);table.setRowHeight(30);table.setFillsViewportHeight(true);table.getTableHeader().setReorderingAllowed(false);
+        if(JOptionPane.showConfirmDialog(this,new JScrollPane(table),"Найдено сообщений: "+parsed.size()+". Сохранить их в журнал?",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION){accepted=true;dispose();}
+    }
+    public boolean accepted(){return accepted;} public List<DowntimeIncident> parsed(){return parsed;}
+}
+
+
+
+ui/IncidentDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.model.*;
+import ru.downtimejournal.service.IncidentStatusService;
+import javax.swing.*;
+import java.awt.*;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+
+public class IncidentDialog extends JDialog {
+    private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+    private final JTextField start=new JTextField(16), end=new JTextField(16), object=new JTextField(22), employee=new JTextField(22), position=new JTextField(22);
+    private final JTextArea cause=new JTextArea(3,32);
+    private final JComboBox<String> group; private final JComboBox<String> type;
+    private final JComboBox<IncidentStatusDefinition> status;
+    private final JTextArea source=new JTextArea(5,35); private boolean accepted;
+    private final IncidentStatusService statuses;
+    public IncidentDialog(Window owner,String title,DowntimeIncident value,List<String> groups,List<String> eventTypes,IncidentStatusService statuses) {
+        super(owner,title,ModalityType.APPLICATION_MODAL);this.statuses=statuses; group=new JComboBox<>(groups.toArray(String[]::new)); type=new JComboBox<>(eventTypes.toArray(String[]::new));status=new JComboBox<>(statuses.all().toArray(IncidentStatusDefinition[]::new));
+        if(value!=null) { start.setText(fmt(value.startDateTime)); end.setText(fmt(value.endDateTime)); object.setText(value.objectName); employee.setText(value.employeeName); position.setText(value.employeePosition); cause.setText(value.cause); group.setSelectedItem(value.objectGroup); if(value.incidentType!=null&&java.util.Arrays.stream(eventTypes.toArray(String[]::new)).noneMatch(value.incidentType::equals))type.addItem(value.incidentType); type.setSelectedItem(value.incidentType); status.getModel().setSelectedItem(statuses.all().stream().filter(item->item.id.equals(value.status)).findFirst().orElseGet(()->new IncidentStatusDefinition(value.status,statuses.label(value.status)))); source.setText(value.sourceMessage); }
+        else { start.setText(fmt(LocalDateTime.now()));status.getModel().setSelectedItem(statuses.all().stream().filter(item->item.id.equals(statuses.defaultStatusId())).findFirst().orElse(null)); if (!groups.isEmpty()) { group.setSelectedIndex(0); object.setText(groups.get(0)); } }
+        source.setLineWrap(true); source.setWrapStyleWord(true);cause.setLineWrap(true);cause.setWrapStyleWord(true);
+        JPanel fields=new JPanel(new GridBagLayout());fields.setBorder(BorderFactory.createEmptyBorder(12,14,12,14)); GridBagConstraints c=new GridBagConstraints(); c.insets=new Insets(5,7,5,7); c.fill=GridBagConstraints.HORIZONTAL;
+        int row=0; addRow(fields,c,row++,"Начало (дд.мм.гггг чч:мм)",start); addRow(fields,c,row++,"Статус",status); addRow(fields,c,row++,"Окончание (для закрытого статуса)",end); addRow(fields,c,row++,"Группа объектов",group); addRow(fields,c,row++,"Объект",object); addRow(fields,c,row++,"ФИО работника",employee); addRow(fields,c,row++,"Должность",position); addRow(fields,c,row++,"Причина / описание",new JScrollPane(cause)); addRow(fields,c,row++,"Тип события",type); addRow(fields,c,row,"Исходное сообщение",new JScrollPane(source));
+        JButton ok=new JButton("Сохранить"),cancel=new JButton("Отмена"); ok.addActionListener(e->{accepted=true;dispose();}); cancel.addActionListener(e->dispose());
+        JPanel buttons=new JPanel(new FlowLayout(FlowLayout.RIGHT,8,10));buttons.setBorder(BorderFactory.createMatteBorder(1,0,0,0,UiTheme.BORDER));buttons.add(ok);buttons.add(cancel);
+        setLayout(new BorderLayout());add(fields,BorderLayout.CENTER);add(buttons,BorderLayout.SOUTH);getRootPane().setDefaultButton(ok);pack();setLocationRelativeTo(owner);
+    }
+    private static void addRow(JPanel p,GridBagConstraints c,int row,String label,Component input){ c.gridy=row;c.gridx=0;c.weightx=0;JLabel caption=new JLabel(label);caption.setForeground(UiTheme.MUTED);p.add(caption,c);c.gridx=1;c.weightx=1;p.add(input,c); }
+    private static String fmt(LocalDateTime d){return d==null?"":d.format(FORMAT);}
+    public boolean accepted(){return accepted;}
+    public DowntimeIncident value(DowntimeIncident base){
+        DowntimeIncident i=base==null?new DowntimeIncident():base;
+        i.startDateTime=LocalDateTime.parse(start.getText().trim(),FORMAT); String e=end.getText().trim(); i.endDateTime=e.isEmpty()?null:LocalDateTime.parse(e,FORMAT);
+        i.objectGroup=(String)group.getSelectedItem();i.objectName=object.getText().trim();i.employeeName=employee.getText().trim();i.employeePosition=position.getText().trim();i.cause=cause.getText().trim();i.incidentType=(String)type.getSelectedItem();i.sourceMessage=source.getText();
+        IncidentStatusDefinition selectedStatus=(IncidentStatusDefinition)status.getSelectedItem();i.status=selectedStatus==null?statuses.defaultStatusId():selectedStatus.id;
+        if(statuses.isClosed(i.status)){String endText=end.getText().trim();i.endDateTime=endText.isEmpty()?null:LocalDateTime.parse(endText,FORMAT);if(i.endDateTime!=null)i.closeAt(i.endDateTime);}
+        else{i.endDateTime=null;i.durationMinutes=0;}
+        return i;
+    }
+}
+
+
+
+ui/MainFrame.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.model.*;
+import ru.downtimejournal.service.*;
+import javax.swing.*;
+import javax.swing.table.AbstractTableModel;
+import java.awt.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.List;
+import java.util.stream.Collectors;
+
+public class MainFrame extends JFrame implements JournalObserver {
+    private static final DateTimeFormatter FORMAT=DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
+    private final JournalService service; private final TriggerService triggers; private final ObjectGroupService groups; private final EventTypeService eventTypes; private final IncidentStatusService statuses;
+    private final IncidentTableModel tableModel=new IncidentTableModel(); private final JTable table=new JTable(tableModel);
+    private final JComboBox<StatusFilter> status=new JComboBox<>(); private final JComboBox<String> groupFilter=new JComboBox<>();
+    private final JTextField search=new JTextField(22); private final JLabel stats=new JLabel();
+    private List<DowntimeIncident> shown=new ArrayList<>();
+    public MainFrame(JournalService service,TriggerService triggers,ObjectGroupService groups,EventTypeService eventTypes,IncidentStatusService statuses){
+        super("Журнал учёта технических простоев");this.service=service;this.triggers=triggers;this.groups=groups;this.eventTypes=eventTypes;this.statuses=statuses;service.addObserver(this);
+        setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);setMinimumSize(new Dimension(1120,650));getContentPane().setBackground(UiTheme.BACKGROUND);setLayout(new BorderLayout(10,10));
+        JPanel top=new JPanel();top.setOpaque(false);top.setAlignmentX(Component.LEFT_ALIGNMENT);top.setLayout(new BoxLayout(top,BoxLayout.Y_AXIS));top.setBorder(BorderFactory.createEmptyBorder(18,20,6,20));
+        JLabel title=new JLabel("Журнал технических простоев");title.setFont(new Font("Segoe UI",Font.BOLD,22));title.setForeground(UiTheme.TEXT);
+        JLabel subtitle=new JLabel("Инциденты ИТ-инфраструктуры · импорт, контроль и отчётность");subtitle.setForeground(UiTheme.MUTED);
+        JPanel heading=new JPanel();heading.setOpaque(false);heading.setAlignmentX(Component.LEFT_ALIGNMENT);heading.setLayout(new BoxLayout(heading,BoxLayout.Y_AXIS));heading.add(title);heading.add(Box.createVerticalStrut(3));heading.add(subtitle);top.add(heading);top.add(Box.createVerticalStrut(12));
+        JToolBar toolbar=new JToolBar();toolbar.setAlignmentX(Component.LEFT_ALIGNMENT);toolbar.setFloatable(false);toolbar.setOpaque(false);toolbar.setBorder(BorderFactory.createEmptyBorder());
+        addButton(toolbar,"Новая запись",e->edit(null),true); addButton(toolbar,"Импорт чата",e->importChat(),true); toolbar.addSeparator(); addButton(toolbar,"Изменить",e->edit(selected()),false); addButton(toolbar,"Закрыть",e->closeSelected(),false); addButton(toolbar,"Удалить",e->deleteSelected(),false); toolbar.addSeparator(); addButton(toolbar,"Группы и триггеры",e->editGroupTriggers(),false); addButton(toolbar,"Статусы",e->{new StatusManagerDialog(this,statuses).setVisible(true);refreshStatusOptions();refresh();},false); toolbar.addSeparator(); addButton(toolbar,"Экспорт",e->export(),true);top.add(toolbar);add(top,BorderLayout.NORTH);
+        JPanel filters=new JPanel(new FlowLayout(FlowLayout.LEFT,12,10));filters.setBackground(UiTheme.SURFACE);filters.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(UiTheme.BORDER),BorderFactory.createEmptyBorder(0,8,0,8)));filters.add(new JLabel("Статус"));filters.add(status);filters.add(new JLabel("Группа объектов"));filters.add(groupFilter);filters.add(new JLabel("Поиск"));filters.add(search);
+        groupFilter.addItem("Все группы");groups.all().forEach(groupFilter::addItem);refreshStatusOptions();
+        status.addActionListener(e->refresh());groupFilter.addActionListener(e->refresh());search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener(){public void insertUpdate(javax.swing.event.DocumentEvent e){refresh();}public void removeUpdate(javax.swing.event.DocumentEvent e){refresh();}public void changedUpdate(javax.swing.event.DocumentEvent e){refresh();}});
+        JPanel center=new JPanel(new BorderLayout(0,10));center.setOpaque(false);center.setBorder(BorderFactory.createEmptyBorder(0,20,0,20));center.add(filters,BorderLayout.NORTH);table.setAutoCreateRowSorter(true);table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);table.setRowHeight(32);table.setShowVerticalLines(false);table.setGridColor(new Color(235,239,245));table.setFillsViewportHeight(true);table.getTableHeader().setPreferredSize(new Dimension(10,38));table.getTableHeader().setReorderingAllowed(false);table.setDefaultRenderer(Object.class,new RowRenderer());
+        int[] widths={55,145,145,115,235,185,300,155,95};for(int c=0;c<widths.length;c++)table.getColumnModel().getColumn(c).setPreferredWidth(widths[c]);table.getColumnModel().getColumn(8).setCellRenderer(new StatusRenderer());
+        JScrollPane tableScroll=new JScrollPane(table);tableScroll.setBorder(BorderFactory.createLineBorder(UiTheme.BORDER));center.add(tableScroll,BorderLayout.CENTER);add(center,BorderLayout.CENTER);
+        stats.setOpaque(true);stats.setBackground(UiTheme.SURFACE);stats.setForeground(UiTheme.TEXT);stats.setFont(new Font("Segoe UI",Font.BOLD,13));stats.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(1,0,0,0,UiTheme.BORDER),BorderFactory.createEmptyBorder(13,20,13,20)));add(stats,BorderLayout.SOUTH);
+        table.addMouseListener(new java.awt.event.MouseAdapter(){@Override public void mouseClicked(java.awt.event.MouseEvent e){if(e.getClickCount()==2)edit(selected());}@Override public void mousePressed(java.awt.event.MouseEvent e){popup(e);}@Override public void mouseReleased(java.awt.event.MouseEvent e){popup(e);}private void popup(java.awt.event.MouseEvent e){if(!e.isPopupTrigger())return;int row=table.rowAtPoint(e.getPoint());if(row>=0)table.setRowSelectionInterval(row,row);JPopupMenu menu=new JPopupMenu();menu.add("Открыть исходное сообщение").addActionListener(x->viewSource());menu.add("Изменить запись").addActionListener(x->edit(selected()));menu.add("Закрыть инцидент").addActionListener(x->closeSelected());menu.add("Удалить запись").addActionListener(x->deleteSelected());menu.show(table,e.getX(),e.getY());}});
+        table.setToolTipText("Дважды щёлкните запись, чтобы изменить её; правый щелчок открывает дополнительные действия");search.setToolTipText("Поиск по объекту, описанию и причине простоя");status.setToolTipText("Отфильтровать инциденты по статусу");groupFilter.setToolTipText("Показать инциденты выбранной группы объектов");
+        installShortcuts();
+        refresh();setLocationByPlatform(true);
+    }
+    private static void addButton(JToolBar bar,String label,java.awt.event.ActionListener action,boolean primary){JButton b=new JButton(label);b.setFocusPainted(false);b.setFont(new Font("Segoe UI",Font.BOLD,12));b.setMargin(new Insets(8,12,8,12));b.setBackground(primary?new Color(235,243,255):UiTheme.SURFACE);b.setForeground(primary?UiTheme.ACCENT:UiTheme.TEXT);b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(primary?new Color(202,221,248):UiTheme.BORDER),BorderFactory.createEmptyBorder(1,2,1,2)));if(label.contains("Новая"))b.setToolTipText("Создать запись (Ctrl+N)");else if(label.contains("Импорт"))b.setToolTipText("Вставить сообщения или загрузить .txt (Ctrl+I)");else if(label.contains("Экспорт"))b.setToolTipText("Сохранить отчёт в CSV, TXT или JSON (Ctrl+E)");b.addActionListener(action);bar.add(b);bar.add(Box.createHorizontalStrut(5));}
+    private void installShortcuts(){
+        JRootPane root=getRootPane();InputMap map=root.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);ActionMap actions=root.getActionMap();
+        map.put(KeyStroke.getKeyStroke("control N"),"newIncident");actions.put("newIncident",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){edit(null);}});
+        map.put(KeyStroke.getKeyStroke("control I"),"importChat");actions.put("importChat",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){importChat();}});
+        map.put(KeyStroke.getKeyStroke("control E"),"exportReport");actions.put("exportReport",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){export();}});
+        map.put(KeyStroke.getKeyStroke("DELETE"),"deleteIncident");actions.put("deleteIncident",new AbstractAction(){public void actionPerformed(java.awt.event.ActionEvent e){deleteSelected();}});
+    }
+    private static class RowRenderer extends javax.swing.table.DefaultTableCellRenderer { @Override public Component getTableCellRendererComponent(JTable t,Object v,boolean selected,boolean focus,int row,int col){Component c=super.getTableCellRendererComponent(t,v,selected,focus,row,col);c.setBackground(selected?UiTheme.SELECTED:(row%2==0?Color.WHITE:new Color(249,251,253)));c.setForeground(UiTheme.TEXT);setBorder(BorderFactory.createEmptyBorder(0,9,0,9));return c;} }
+    private class StatusRenderer extends javax.swing.table.DefaultTableCellRenderer { @Override public Component getTableCellRendererComponent(JTable t,Object v,boolean selected,boolean focus,int row,int col){Component c=super.getTableCellRendererComponent(t,statuses.label(Objects.toString(v,"")),selected,focus,row,col);boolean closed=statuses.isClosed(Objects.toString(v,""));c.setBackground(selected?UiTheme.SELECTED:(closed?new Color(236,248,241):new Color(255,248,231)));c.setForeground(closed?new Color(37,126,79):new Color(166,112,20));setHorizontalAlignment(CENTER);setBorder(BorderFactory.createEmptyBorder(0,5,0,5));return c;} }
+    private DowntimeIncident selected(){int row=table.getSelectedRow();if(row<0)return null;return shown.get(table.convertRowIndexToModel(row));}
+    private void edit(DowntimeIncident base){IncidentDialog d=new IncidentDialog(this,base==null?"Новая запись":"Редактирование записи",base,groups.all(),eventTypes.all(),statuses);d.setVisible(true);if(d.accepted())try{service.save(d.value(base));refresh();}catch(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"Ошибка",JOptionPane.ERROR_MESSAGE);}}
+    private void closeSelected(){DowntimeIncident i=selected();if(i==null){warnSelect();return;}String value=JOptionPane.showInputDialog(this,"Время восстановления (дд.мм.гггг чч:мм):",LocalDateTime.now().format(FORMAT));if(value==null)return;try{service.close(i.id,LocalDateTime.parse(value.trim(),FORMAT));}catch(Exception ex){JOptionPane.showMessageDialog(this,"Проверьте время в формате дд.мм.гггг чч:мм.\n"+ex.getMessage(),"Ошибка",JOptionPane.ERROR_MESSAGE);}}
+    private void deleteSelected(){DowntimeIncident i=selected();if(i==null){warnSelect();return;}if(JOptionPane.showConfirmDialog(this,"Удалить запись о «"+i.objectName+"»?","Подтверждение",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION)service.delete(i.id);}
+    private void importChat() {
+        ImportDialog dialog = new ImportDialog(this, service, groups, triggers, eventTypes);
+        dialog.setVisible(true);
+        refreshGroupFilter();
+        if (!dialog.accepted()) return;
+
+        try {
+            int saved = service.importAndSave(dialog.parsed());
+            search.setText("");
+            status.setSelectedIndex(0);
+            groupFilter.setSelectedItem("Все группы");
+            refresh();
+            String message = saved == 0
+                    ? "Новых записей нет: такие ID проблем уже есть в журнале."
+                    : "Добавлено записей: " + saved;
+            JOptionPane.showMessageDialog(this, message, "Импорт завершён", JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Ошибка импорта", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+    private void viewSource(){DowntimeIncident i=selected();if(i==null)return;JTextPane pane=new JTextPane();pane.setEditable(false);pane.setText(i.sourceMessage==null||i.sourceMessage.isBlank()?"Для этой записи исходное сообщение не указано.":i.sourceMessage);pane.setCaretPosition(0);
+        javax.swing.text.StyledDocument doc=pane.getStyledDocument();javax.swing.text.Style style=pane.addStyle("trigger",null);javax.swing.text.StyleConstants.setBold(style,true);javax.swing.text.StyleConstants.setForeground(style,new Color(185,65,20));
+        for(String word:i.matchedTriggers){String txt=pane.getText().toLowerCase(Locale.ROOT);int at=0;while((at=txt.indexOf(word.toLowerCase(Locale.ROOT),at))>=0){doc.setCharacterAttributes(at,word.length(),style,false);at+=word.length();}}
+        JOptionPane.showMessageDialog(this,new JScrollPane(pane),"Исходное сообщение",JOptionPane.INFORMATION_MESSAGE);}
+    private void editGroupTriggers(){GroupTriggerDialog dialog=new GroupTriggerDialog(this,groups,triggers,eventTypes,this::refreshGroupFilter);dialog.setVisible(true);}
+    private void export(){
+        JFileChooser chooser=new JFileChooser();
+        javax.swing.filechooser.FileNameExtensionFilter csvFilter=new javax.swing.filechooser.FileNameExtensionFilter("CSV для Excel (*.csv)","csv");
+        javax.swing.filechooser.FileNameExtensionFilter txtFilter=new javax.swing.filechooser.FileNameExtensionFilter("Текст (*.txt)","txt");
+        javax.swing.filechooser.FileNameExtensionFilter jsonFilter=new javax.swing.filechooser.FileNameExtensionFilter("JSON (*.json)","json");
+        chooser.addChoosableFileFilter(csvFilter);chooser.addChoosableFileFilter(txtFilter);chooser.addChoosableFileFilter(jsonFilter);chooser.setFileFilter(csvFilter);chooser.setSelectedFile(new File("report.csv"));
+        if(chooser.showSaveDialog(this)!=JFileChooser.APPROVE_OPTION)return;
+        File file=chooser.getSelectedFile();String name=file.getName().toLowerCase(Locale.ROOT);
+        if(!name.contains(".")){String ext=chooser.getFileFilter() instanceof javax.swing.filechooser.FileNameExtensionFilter f?f.getExtensions()[0]:"csv";file=new File(file.getParentFile(),file.getName()+"."+ext);name=file.getName().toLowerCase(Locale.ROOT);}
+        try{
+            String content;
+            if(name.endsWith(".json")) content=new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(shown);
+            else if(name.endsWith(".txt")) content=shown.stream().map(i->i.startDateTime+" | "+(i.endDateTime==null?"":i.endDateTime)+" | "+i.durationText()+" | "+i.incidentType+" | "+i.objectName+" | "+i.employeeName+" "+i.employeePosition+" | "+i.cause).collect(Collectors.joining("\r\n"));
+            else content=CsvReportExporter.toCsv(shown);
+            Files.writeString(file.toPath(),content,StandardCharsets.UTF_8);
+            JOptionPane.showMessageDialog(this,"Отчёт сохранён:\n"+file,"Экспорт завершён",JOptionPane.INFORMATION_MESSAGE);
+        }catch(Exception ex){error(ex);}
+    }
+    private void warnSelect(){JOptionPane.showMessageDialog(this,"Выберите запись в таблице.");}
+    private void error(Exception ex){JOptionPane.showMessageDialog(this,ex.getMessage(),"Ошибка",JOptionPane.ERROR_MESSAGE);}
+    private void refreshGroupFilter(){Object selected=groupFilter.getSelectedItem();groupFilter.removeAllItems();groupFilter.addItem("Все группы");groups.all().forEach(groupFilter::addItem);groupFilter.setSelectedItem(selected);refresh();}
+    @Override public void journalChanged(){SwingUtilities.invokeLater(this::refresh);}
+    private void refresh() {
+        ensureGroupFilterOptions();
+        String query = search.getText().trim().toLowerCase(Locale.ROOT);
+        StatusFilter statusFilter = (StatusFilter) status.getSelectedItem();
+        String selectedGroup = (String) groupFilter.getSelectedItem();
+
+        shown = service.all().stream()
+                .filter(incident -> matchesStatus(incident, statusFilter))
+                .filter(incident -> matchesGroup(incident, selectedGroup))
+                .filter(incident -> matchesSearch(incident, query))
+                .sorted(Comparator.comparing((DowntimeIncident item) -> item.startDateTime,
+                        Comparator.nullsLast(Comparator.reverseOrder())))
+                .collect(Collectors.toCollection(ArrayList::new));
+
+        tableModel.fireTableDataChanged();
+        updateStatistics();
+    }
+
+    private void ensureGroupFilterOptions() {
+        if (groupFilter.getItemCount() > 0) return;
+        groupFilter.addItem("Все группы");
+        groups.all().forEach(groupFilter::addItem);
+    }
+
+    private boolean matchesStatus(DowntimeIncident incident, StatusFilter filter) {
+        return filter == null || filter.statusId() == null || Objects.equals(filter.statusId(), incident.status);
+    }
+
+    private void refreshStatusOptions(){Object selected=status.getSelectedItem();String selectedId=selected instanceof StatusFilter filter?filter.statusId():null;status.removeAllItems();status.addItem(new StatusFilter(null,"Все"));for(var definition:statuses.all())status.addItem(new StatusFilter(definition.id,definition.label));for(int index=0;index<status.getItemCount();index++)if(Objects.equals(status.getItemAt(index).statusId(),selectedId)){status.setSelectedIndex(index);break;}if(status.getSelectedIndex()<0)status.setSelectedIndex(0);}
+
+    private boolean matchesGroup(DowntimeIncident incident, String selectedGroup) {
+        return selectedGroup == null || selectedGroup.equals("Все группы")
+                || Objects.equals(selectedGroup, incident.objectGroup);
+    }
+
+    private boolean matchesSearch(DowntimeIncident incident, String query) {
+        if (query.isBlank()) return true;
+        String searchable = String.join(" ", Objects.toString(incident.objectName, ""),
+                Objects.toString(incident.cause, ""), Objects.toString(incident.sourceMessage, ""));
+        return searchable.toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    private void updateStatistics() {
+        JournalStatistics totals = service.statistics(shown);
+        stats.setText("Записей: " + totals.totalIncidents()
+                + "    Открытых: " + totals.openIncidents()
+                + "    Простой всего: " + totals.downtimeMinutes() / 60 + " ч "
+                + totals.downtimeMinutes() % 60 + " мин");
+    }
+    private class IncidentTableModel extends AbstractTableModel {private final String[] cols={"№","Начало","Окончание","Длительность","Группа / задача","ФИО и должность","Причина","Тип события","Статус"};public int getRowCount(){return shown.size();}public int getColumnCount(){return cols.length;}public String getColumnName(int c){return cols[c];}public Object getValueAt(int r,int c){DowntimeIncident i=shown.get(r);return switch(c){case 0->i.id;case 1->i.startDateTime==null?"":i.startDateTime.format(FORMAT);case 2->i.endDateTime==null?"":i.endDateTime.format(FORMAT);case 3->i.durationText();case 4->Objects.equals(i.objectGroup,i.objectName)?Objects.toString(i.objectGroup,""):Objects.toString(i.objectGroup,"")+" — "+Objects.toString(i.objectName,"");case 5->Objects.toString(i.employeeName,"")+" "+Objects.toString(i.employeePosition,"");case 6->i.cause;case 7->i.incidentType;case 8->i.status;default->"";};}}
+    private record StatusFilter(String statusId,String label){@Override public String toString(){return label;}}
+}
+
+
+
+ui/StatusManagerDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.model.IncidentStatusDefinition;
+import ru.downtimejournal.service.IncidentStatusService;
+
+import javax.swing.*;
+import java.awt.*;
+
+public class StatusManagerDialog extends JDialog {
+    private final IncidentStatusService statuses;
+    private final DefaultListModel<IncidentStatusDefinition> model = new DefaultListModel<>();
+    private final JList<IncidentStatusDefinition> list = new JList<>(model);
+
+    public StatusManagerDialog(Window owner, IncidentStatusService statuses) {
+        super(owner, "Статусы записей", ModalityType.APPLICATION_MODAL);
+        this.statuses = statuses;
+        JPanel content = new JPanel(new BorderLayout(8, 8));
+        content.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        content.add(new JLabel("Добавляйте статусы и назначайте статус по умолчанию и статус закрытия."), BorderLayout.NORTH);
+        content.add(new JScrollPane(list), BorderLayout.CENTER);
+        JButton add = new JButton("Добавить статус");
+        JButton makeDefault = new JButton("Статус по умолчанию");
+        JButton makeClosed = new JButton("Статус закрытия");
+        JButton remove = new JButton("Удалить выбранный");
+        JButton close = new JButton("Готово");
+        add.addActionListener(e -> addStatus());
+        makeDefault.addActionListener(e -> setDefault());
+        makeClosed.addActionListener(e -> setClosed());
+        remove.addActionListener(e -> removeStatus());
+        close.addActionListener(e -> dispose());
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        actions.add(add); actions.add(makeDefault); actions.add(makeClosed); actions.add(remove);
+        JPanel buttons = new JPanel(new BorderLayout());
+        buttons.add(actions, BorderLayout.CENTER);
+        JPanel done = new JPanel(new FlowLayout(FlowLayout.RIGHT)); done.add(close);
+        buttons.add(done, BorderLayout.EAST);
+        content.add(buttons, BorderLayout.SOUTH);
+        add(content);
+        setSize(540, 360);
+        setLocationRelativeTo(owner);
+        refresh();
+    }
+
+    private void addStatus() {
+        String label = JOptionPane.showInputDialog(this, "Название нового статуса:", "Добавить статус", JOptionPane.PLAIN_MESSAGE);
+        if (label == null) return;
+        try { statuses.add(label); refresh(); }
+        catch (IllegalArgumentException ex) { JOptionPane.showMessageDialog(this, ex.getMessage(), "Статус не добавлен", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void removeStatus() {
+        IncidentStatusDefinition selected = list.getSelectedValue();
+        if (selected == null) return;
+        try { statuses.remove(selected.id); refresh(); }
+        catch (IllegalArgumentException ex) { JOptionPane.showMessageDialog(this, ex.getMessage(), "Статус не удалён", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void setDefault() { updateRole(true); }
+    private void setClosed() { updateRole(false); }
+    private void updateRole(boolean defaultRole) {
+        IncidentStatusDefinition selected = list.getSelectedValue();
+        if (selected == null) return;
+        try {
+            if (defaultRole) statuses.setDefault(selected.id); else statuses.setClosed(selected.id);
+            refresh();
+        } catch (IllegalArgumentException ex) { JOptionPane.showMessageDialog(this, ex.getMessage(), "Статус не изменён", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void refresh() {
+        model.clear();
+        statuses.all().forEach(model::addElement);
+        list.setCellRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> owner, Object value, int index, boolean selected, boolean focus) {
+                super.getListCellRendererComponent(owner, value, index, selected, focus);
+                IncidentStatusDefinition status = (IncidentStatusDefinition) value;
+                String role = statuses.isDefault(status.id) ? " — по умолчанию" : statuses.isClosed(status.id) ? " — при закрытии" : "";
+                setText(status.label + role);
+                return this;
+            }
+        });
+    }
+}
+
+
+
+ui/TriggerTrainingDialog.java
+
+package ru.downtimejournal.ui;
+
+import ru.downtimejournal.service.EventTypeService;
+import ru.downtimejournal.service.ObjectGroupService;
+import ru.downtimejournal.service.TriggerService;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+public class TriggerTrainingDialog extends JDialog {
+    private static final String CREATE_GROUP = "＋ Создать новую группу…";
+    private final ObjectGroupService groups;
+    private final TriggerService triggers;
+    private final EventTypeService eventTypes;
+    private final JComboBox<String> group = new JComboBox<>();
+    private final JTextField newGroup = new JTextField(22);
+    private final JTextField keyword = new JTextField(30);
+    private final JComboBox<String> eventType;
+    private boolean accepted;
+
+    public TriggerTrainingDialog(Window owner, String sourceMessage, ObjectGroupService groups,
+                                 TriggerService triggers, EventTypeService eventTypes) {
+        super(owner, "Добавить правило распознавания", ModalityType.APPLICATION_MODAL);
+        this.groups = groups;
+        this.triggers = triggers;
+        this.eventTypes = eventTypes;
+        eventType = new JComboBox<>(eventTypes.all().toArray(String[]::new));
+        keyword.setText(ObjectsText.suggest(sourceMessage));
+        group.setEditable(false);
+        groups.all().forEach(group::addItem);
+        group.addItem(CREATE_GROUP);
+        group.addActionListener(e -> newGroup.setEnabled(CREATE_GROUP.equals(group.getSelectedItem())));
+        newGroup.setEnabled(CREATE_GROUP.equals(group.getSelectedItem()));
+
+        JPanel fields = new JPanel(new GridBagLayout());
+        fields.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(6, 6, 6, 6);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.weightx = 0;
+        addRow(fields, c, 0, "Группа", group);
+        addRow(fields, c, 1, "Новая группа", newGroup);
+        addRow(fields, c, 2, "Ключевое слово / фраза", keyword);
+        addRow(fields, c, 3, "Тип события", eventType);
+        JLabel help = new JLabel("Правило будет сохранено и применено к этому сообщению.");
+        help.setForeground(UiTheme.MUTED);
+        c.gridy = 4; c.gridx = 1; c.weightx = 1;
+        fields.add(help, c);
+
+        JButton manageTypes = new JButton("Типы событий…");
+        manageTypes.addActionListener(e -> {
+            new EventTypeManagerDialog(this, eventTypes).setVisible(true);
+            String selected = (String) eventType.getSelectedItem();
+            eventType.setModel(new DefaultComboBoxModel<>(eventTypes.all().toArray(String[]::new)));
+            eventType.setSelectedItem(eventTypes.all().contains(selected) ? selected : eventTypes.defaultType());
+        });
+        JButton save = new JButton("Сохранить правило");
+        JButton cancel = new JButton("Отмена");
+        save.addActionListener(e -> saveRule());
+        cancel.addActionListener(e -> dispose());
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.add(manageTypes); buttons.add(save); buttons.add(cancel);
+        add(fields, BorderLayout.CENTER); add(buttons, BorderLayout.SOUTH);
+        getRootPane().setDefaultButton(save);
+        pack(); setLocationRelativeTo(owner);
+    }
+
+    private void saveRule() {
+        String word = keyword.getText().trim();
+        String groupName = CREATE_GROUP.equals(group.getSelectedItem()) ? newGroup.getText().trim() : (String) group.getSelectedItem();
+        if (groupName == null || groupName.isBlank()) { warn("Выберите или укажите группу."); return; }
+        if (word.isBlank()) { warn("Введите ключевое слово или фразу."); return; }
+        boolean create = CREATE_GROUP.equals(group.getSelectedItem());
+        try {
+            Map<String, List<String>> values = triggers.getTriggers();
+            String key = TriggerService.groupKey(groupName);
+            List<String> words = new ArrayList<>(values.getOrDefault(key, List.of()));
+            words.add(word);
+            values.put(key, words);
+            var duplicate = TriggerService.duplicateGroupTrigger(values);
+            if (duplicate.isPresent()) { warn(duplicate.get()); return; }
+            if (create) groups.add(groupName);
+            triggers.ensureGroups(List.of(groupName));
+            triggers.update(values);
+            eventTypes.assign(word, (String) eventType.getSelectedItem());
+            accepted = true;
+            dispose();
+        } catch (Exception ex) { warn(ex.getMessage()); }
+    }
+
+    private void warn(String message) {
+        JOptionPane.showMessageDialog(this, message, "Правило не сохранено", JOptionPane.WARNING_MESSAGE);
+    }
+
+    private static void addRow(JPanel panel, GridBagConstraints c, int row, String label, Component input) {
+        c.gridy = row; c.gridx = 0; c.weightx = 0;
+        panel.add(new JLabel(label), c);
+        c.gridx = 1; c.weightx = 1;
+        panel.add(input, c);
+    }
+
+    public boolean accepted() { return accepted; }
+
+    private static final class ObjectsText {
+        private static String suggest(String text) {
+            if (text == null) return "";
+            return text.replaceAll("\\s+", " ").trim();
+        }
+    }
+}
+
+
+
+ui/UiTheme.java
+
+package ru.downtimejournal.ui;
+
+import javax.swing.*;
+import java.awt.*;
+
+public final class UiTheme {
+    public static final Color BACKGROUND = new Color(245, 247, 251);
+    public static final Color SURFACE = Color.WHITE;
+    public static final Color TEXT = new Color(32, 42, 56);
+    public static final Color MUTED = new Color(105, 118, 137);
+    public static final Color ACCENT = new Color(43, 105, 190);
+    public static final Color SELECTED = new Color(224, 238, 255);
+    public static final Color BORDER = new Color(222, 228, 237);
+
+    private UiTheme() { }
+
+    public static void install() {
+        try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); }
+        catch (Exception ignored) { }
+        Font font = new Font("Segoe UI", Font.PLAIN, 13);
+        UIManager.put("defaultFont", font);
+        for (String key : new String[]{"Label.font", "Button.font", "ToggleButton.font", "TextField.font", "TextArea.font", "ComboBox.font", "Table.font", "TableHeader.font", "Menu.font", "MenuItem.font", "TabbedPane.font", "List.font"})
+            UIManager.put(key, font);
+        UIManager.put("Panel.background", BACKGROUND);
+        UIManager.put("OptionPane.background", BACKGROUND);
+        UIManager.put("Button.background", SURFACE);
+        UIManager.put("Button.foreground", TEXT);
+        UIManager.put("TextField.background", SURFACE);
+        UIManager.put("TextField.foreground", TEXT);
+        UIManager.put("ComboBox.background", SURFACE);
+        UIManager.put("Table.background", SURFACE);
+        UIManager.put("Table.foreground", TEXT);
+        UIManager.put("Table.selectionBackground", SELECTED);
+        UIManager.put("Table.selectionForeground", TEXT);
+        UIManager.put("TableHeader.background", new Color(239, 243, 248));
+        UIManager.put("TableHeader.foreground", MUTED);
+        UIManager.put("TabbedPane.selected", SURFACE);
+    }
+}
+
+
+
+src/test/java/ru/downtimejournal/CsvReportExporterTest.java
+
+package ru.downtimejournal.service;
+
+import org.junit.jupiter.api.Test;
+import ru.downtimejournal.model.DowntimeIncident;
+import java.time.LocalDateTime;
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.*;
+
+class CsvReportExporterTest {
+    @Test void writesUtf8BomAndExcelFriendlyRows() {
+        String csv = CsvReportExporter.toCsv(List.of());
+        assertTrue(csv.startsWith("\uFEFF\"№ п/п\";"));
+        assertTrue(csv.endsWith("\r\n"));
+    }
+
+    @Test void quotesDelimitersQuotesAndMultilineText() {
+        DowntimeIncident incident = new DowntimeIncident();
+        incident.startDateTime = LocalDateTime.of(2026, 12, 9, 10, 5);
+        incident.endDateTime = LocalDateTime.of(2026, 12, 9, 11, 5);
+        incident.durationMinutes = 60;
+        incident.objectName = "Сервер; \"основной\"";
+        incident.cause = "Сбой; требуется\nперезапуск";
+        String csv = CsvReportExporter.toCsv(List.of(incident));
+        assertTrue(csv.contains("\"Сервер; \"\"основной\"\"\""));
+        assertTrue(csv.contains("\"Сбой; требуется\r\nперезапуск\""));
+        assertTrue(csv.contains("09.12.2026 10:05"));
+    }
+}
+
+
+
+src/test/java/ru/downtimejournal/JournalServiceTest.java
+
+package ru.downtimejournal.service;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import ru.downtimejournal.model.*;
+import ru.downtimejournal.storage.*;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class JournalServiceTest {
+    @TempDir Path temp;
+    private MonitoringMessageParser monitoringParser() { return new MonitoringMessageParser(new ru.downtimejournal.storage.JsonMonitoringRulesStorage(Path.of("data/monitoring_rules.json")).load()); }
+    private ParserStrategy messengerParser() { return new MessengerChatParser(new ru.downtimejournal.storage.JsonMessengerParserRuleStorage(Path.of("data/chat_parser_rules.json")).load()); }
+    private EventTypeService eventTypes() {
+        Path file = temp.resolve("event-types.json");
+        new JsonEventTypeStorage(file).save(new JsonEventTypeStorage(Path.of("data/event_types.json")).load());
+        return new EventTypeService(new JsonEventTypeStorage(file), new JsonKeywordTypeStorage(temp.resolve("keyword-types.json")),
+                new JsonEventTypeAliasStorage(Path.of("data/event_type_legacy_aliases.json")), matching());
+    }
+    private IncidentStatusService statuses() { return new IncidentStatusService(new JsonIncidentStatusStorage(Path.of("data/incident_statuses.json"))); }
+    private TriggerMatchingService matching() { return new TriggerMatchingService(new JsonTriggerMatchingSettingsStorage(Path.of("data/trigger_matching_settings.json")).load()); }
+    private JournalService service() { return new JournalService(new JsonJournalStorage(temp.resolve("journal.json")),new TriggerService(new JsonTriggerStorage(Path.of("data/triggers.json"))),monitoringParser(),messengerParser(),eventTypes(),statuses(),matching()); }
+    @Test void plainParserSplitsLines() { assertEquals(2,new PlainLineParser().parse("сбой\nобычный разговор").size()); }
+    @Test void chatParserFindsDateAndSender() { var m=messengerParser().parse("12.04.2025 09:30 Иванов: Сервер упал").get(0);assertEquals("Иванов",m.sender());assertEquals(2025,m.dateTime().getYear());assertTrue(m.text().contains("упал")); }
+    @Test void chatParserAcceptsTimestampWithoutSenderDelimiter() { var m=messengerParser().parse("09.12.2026 23:18 Обновление РРИС, скоро будут изменения").get(0);assertEquals("Обновление РРИС, скоро будут изменения",m.text());assertEquals(23,m.dateTime().getHour()); }
+    @Test void chatParserKeepsMultilineBody() { var m=messengerParser().parse("2025-04-12 09:30 Иванов: Ошибка\nпродолжается").get(0);assertTrue(m.text().contains("продолжается")); }
+    @Test void filtersMessagesWithoutIncidentTrigger() { assertEquals(1,service().analyzeMessages("Домой захотел\nСервер упал",true).recognized().size()); }
+    @Test void storedGisTriggerMatchesBareMessageAndChatMode() {
+        DowntimeIncident found = service().analyzeMessages("гис недоступна", false).recognized().get(0);
+        assertEquals("ГИС", found.objectGroup);
+        assertTrue(found.matchedTriggers.contains("гис недоступна"));
+    }
+    @Test void unmatchedMessageCanBeTrainedWithCustomEventType() {
+        Path eventTypesFile = temp.resolve("event-types.json");
+        Path keywordTypesFile = temp.resolve("keyword-types.json");
+        new JsonEventTypeStorage(eventTypesFile).save(new JsonEventTypeStorage(Path.of("data/event_types.json")).load());
+        TriggerMatchingService matching = matching();
+        EventTypeService eventTypes = new EventTypeService(
+                new JsonEventTypeStorage(eventTypesFile), new JsonKeywordTypeStorage(keywordTypesFile),
+                new JsonEventTypeAliasStorage(Path.of("data/event_type_legacy_aliases.json")), matching);
+        eventTypes.add("Аварийный сбор");
+        TriggerService triggers = new TriggerService(new JsonTriggerStorage(temp.resolve("triggers.json")));
+        triggers.update(Map.of("incident", List.of(), "planned", List.of(), "group:ЛВС", List.of()));
+        JournalService journal = new JournalService(new JsonJournalStorage(temp.resolve("journal.json")), triggers,
+                monitoringParser(), messengerParser(), eventTypes, statuses(), matching);
+
+        String message = "Начался аварийный сбор специалистов";
+        assertEquals(1, journal.analyzeMessages(message, true).unmatched().size());
+        triggers.update(Map.of("incident", List.of(), "planned", List.of(), "group:ЛВС", List.of("аварийный сбор")));
+        eventTypes.assign("аварийный сбор", "Аварийный сбор");
+        eventTypes = new EventTypeService(new JsonEventTypeStorage(eventTypesFile), new JsonKeywordTypeStorage(keywordTypesFile),
+                new JsonEventTypeAliasStorage(Path.of("data/event_type_legacy_aliases.json")), matching);
+        assertEquals("Аварийный сбор", eventTypes.typeForKeyword("АВАРИЙНЫЙ СБОР"));
+
+        DowntimeIncident recognized = journal.analyzeMessages(message, true).recognized().get(0);
+        assertEquals("ЛВС", recognized.objectGroup);
+        assertEquals("Аварийный сбор", recognized.incidentType);
+    }
+    @Test void groupTriggerCreatesTaskNamedAfterGroupWithoutGlobalTrigger() {
+        TriggerService triggers=new TriggerService(new JsonTriggerStorage(temp.resolve("triggers.json")));
+        triggers.update(Map.of("incident",List.of(),"planned",List.of(),"group:ГИС",List.of("портал ГИС")));
+        JournalService journal=new JournalService(new JsonJournalStorage(temp.resolve("journal.json")),triggers,monitoringParser(),messengerParser(),eventTypes(),statuses(),matching());
+        DowntimeIncident found=journal.analyzeMessages("Пользователи обсуждают портал ГИС",true).recognized().get(0);
+        assertEquals("ГИС",found.objectGroup);
+        assertEquals("ГИС",found.objectName);
+        assertTrue(found.matchedTriggers.contains("портал ГИС"));
+    }
+    @Test void syncGroupsRemovesDeletedGroupTriggersAndKeepsClassifierRules() {
+        JsonTriggerStorage storage=new JsonTriggerStorage(temp.resolve("triggers.json"));
+        TriggerService triggers=new TriggerService(storage);
+        Map<String,List<String>> all=triggers.getTriggers();
+        all.put("group:Удалённая группа",List.of("старый триггер"));
+        all.put("group:ГИС",List.of("портал"));
+        all.put("classifier:Сервер / Виртуальная машина",List.of("сервер"));
+        triggers.update(all);
+        triggers.syncGroups(List.of("ГИС"));
+        assertFalse(triggers.getTriggers().containsKey("group:Удалённая группа"));
+        assertEquals(List.of("портал"),triggers.getTriggers().get("group:ГИС"));
+        assertTrue(triggers.getTriggers().containsKey("classifier:Сервер / Виртуальная машина"));
+        assertFalse(new TriggerService(storage).getTriggers().containsKey("group:Удалённая группа"));
+    }
+    @Test void triggerSnapshotsCannotMutateServiceState() {
+        TriggerService triggers=new TriggerService(new JsonTriggerStorage(temp.resolve("triggers.json")));
+        triggers.update(Map.of("incident",List.of("сбой")));
+        assertThrows(UnsupportedOperationException.class,()->triggers.current().put("incident",List.of("другое")));
+        assertThrows(UnsupportedOperationException.class,()->triggers.current().get("incident").add("другое"));
+        assertEquals(List.of("сбой"),triggers.current().get("incident"));
+    }
+    @Test void groupTriggerKeywordsAreEnteredByLineAndMustBeUniqueAcrossGroups() {
+        assertEquals(List.of("сеть недоступна", "icmp timeout", "ещё слово"), TriggerService.parseLines("  сеть недоступна  \r\nicmp timeout, ещё слово\n"));
+        Map<String,List<String>> values = new LinkedHashMap<>();
+        values.put("group:ЛВС", List.of("сеть недоступна"));
+        values.put("group:ГИС", List.of("СЕТЬ НЕДОСТУПНА"));
+        assertTrue(TriggerService.duplicateGroupTrigger(values).orElseThrow().contains("ЛВС"));
+        assertThrows(IllegalArgumentException.class, () -> new TriggerService(new JsonTriggerStorage(temp.resolve("triggers.json"))).update(values));
+    }
+    @Test void statusNamesAndLifecycleRolesAreConfigurationDriven() {
+        JsonIncidentStatusStorage storage = new JsonIncidentStatusStorage(temp.resolve("statuses.json"));
+        IncidentStatusSettings settings = new IncidentStatusSettings();
+        settings.defaultStatusId = "ACTIVE";
+        settings.closedStatusId = "RESOLVED";
+        settings.statuses = new ArrayList<>(List.of(new IncidentStatusDefinition("ACTIVE", "В работе"), new IncidentStatusDefinition("RESOLVED", "Готово")));
+        storage.save(settings);
+        IncidentStatusService statuses = new IncidentStatusService(storage);
+
+        String reviewId = statuses.add("На проверке");
+        statuses.setDefault(reviewId);
+        assertEquals(reviewId, statuses.defaultStatusId());
+        assertThrows(IllegalArgumentException.class, () -> statuses.setClosed(reviewId));
+        statuses.setDefault("ACTIVE");
+        statuses.setClosed(reviewId);
+        assertTrue(statuses.isClosed(reviewId));
+        assertEquals("На проверке", statuses.label(reviewId));
+    }
+    @Test void matchingStrategyIsChosenFromConfiguration() {
+        TriggerMatchingSettings settings = new TriggerMatchingSettings();
+        settings.keywordMatchingMode = "PHRASE";
+        settings.ruleSelectionMode = "FIRST";
+        TriggerMatchingService matching = new TriggerMatchingService(settings);
+        assertTrue(matching.matches("восстановление", "станов"));
+    }
+    @Test void monitoringAlertWithIpHostIsIgnored() {
+        TriggerService triggers=new TriggerService(new JsonTriggerStorage(temp.resolve("triggers.json")));
+        triggers.update(Map.of("incident",List.of(),"planned",List.of(),"group:ЛВС Организации",List.of("unavailable by icmp ping")));
+        JournalService journal=new JournalService(new JsonJournalStorage(temp.resolve("journal.json")),triggers,monitoringParser(),messengerParser(),eventTypes(),statuses(),matching());
+        assertTrue(journal.analyzeMessages("⚠️ Проблема: ICMP: Unavailable by ICMP ping Хост: [172.16.244.244](https://172.16.244.244/)",true).recognized().isEmpty());
+    }
+    @Test void classifiesUsingMostSpecificMatchingRule() { var t=Map.of("classifier:Сервер / Виртуальная машина",List.of("сервер"),"classifier:Сетевая инфраструктура",List.of("интернет"));assertEquals("Сетевая инфраструктура",ComponentClassifierHandler.classify("сервер и интернет",t,matching())); }
+    @Test void closeCalculatesDuration() { DowntimeIncident i=new DowntimeIncident();i.startDateTime=LocalDateTime.of(2025,1,1,10,0);i.closeAt(LocalDateTime.of(2025,1,1,11,45));assertEquals(105,i.durationMinutes); }
+    @Test void closeRejectsEarlierTime() { DowntimeIncident i=new DowntimeIncident();i.startDateTime=LocalDateTime.of(2025,1,1,10,0);assertThrows(IllegalArgumentException.class,()->i.closeAt(LocalDateTime.of(2025,1,1,9,0))); }
+    @Test void saveAndReloadJson() { JournalService s=service();DowntimeIncident i=new DowntimeIncident();i.startDateTime=LocalDateTime.now();i.objectName="сервер";i.cause="сбой";s.save(i);assertEquals(1,s.all().size());assertEquals(1,new JsonJournalStorage(temp.resolve("journal.json")).findAll().size()); }
+    @Test void importAndSaveSkipsExistingProblemIdsAndReturnsSavedCount() {
+        JournalService journal = service();
+        DowntimeIncident existing = new DowntimeIncident();
+        existing.startDateTime = LocalDateTime.now();
+        existing.objectName = "host-1";
+        existing.cause = "ICMP unavailable";
+        existing.problemId = "1005586";
+        journal.save(existing);
+
+        DowntimeIncident duplicate = new DowntimeIncident();
+        duplicate.startDateTime = LocalDateTime.now();
+        duplicate.objectName = "host-1";
+        duplicate.cause = "ICMP unavailable";
+        duplicate.problemId = "1005586";
+        DowntimeIncident fresh = new DowntimeIncident();
+        fresh.startDateTime = LocalDateTime.now();
+        fresh.objectName = "host-2";
+        fresh.cause = "ICMP unavailable";
+        fresh.problemId = "1005587";
+
+        assertEquals(1, journal.importAndSave(List.of(duplicate, fresh)));
+        assertEquals(2, journal.all().size());
+    }
+    @Test void statsCountOpenAndClosed() { JournalService s=service();DowntimeIncident i=new DowntimeIncident();i.startDateTime=LocalDateTime.now().minusMinutes(90);i.objectName="x";i.cause="y";s.save(i);var stats=s.statistics(s.all());assertEquals(1,stats.totalIncidents());assertEquals(1,stats.openIncidents()); }
+    @Test void corruptJsonFallsBackToEmpty() { assertTrue(new JsonJournalStorage(temp.resolve("missing.json")).findAll().isEmpty()); }
+}
+
+
+
+src/test/java/ru/downtimejournal/MonitoringMessageParserTest.java
+
+package ru.downtimejournal.service;
+
+import org.junit.jupiter.api.Test;
+import ru.downtimejournal.model.DowntimeIncident;
+import ru.downtimejournal.storage.JsonMonitoringRulesStorage;
+import java.time.LocalDateTime;
+import java.nio.file.Path;
+import static org.junit.jupiter.api.Assertions.*;
+
+class MonitoringMessageParserTest {
+    private MonitoringMessageParser parser() { return new MonitoringMessageParser(new JsonMonitoringRulesStorage(Path.of("data/monitoring_rules.json")).load()); }
+    @Test void separatesSeveralEmojiMarkedNotifications() {
+        var parts=parser().splitNotifications("noise\n[🔧](emoji)\nРешено\n[⚠️](emoji)\nПроблема");
+        assertEquals(2,parts.size());
+        assertTrue(parts.get(0).contains("Решено"));
+        assertTrue(parts.get(1).contains("Проблема"));
+    }
+
+    @Test void recognizesIpInMarkdownHostField() {
+        assertTrue(parser().hasIpHost("Хост: [172.16.244.244](https://172.16.244.244/)"));
+        assertFalse(parser().hasIpHost("Хост: miac-server-cupol"));
+    }
+
+    @Test void parsesResolvedNotificationAndDuration() {
+        DowntimeIncident incident=new DowntimeIncident();
+        parser().apply(incident,"Решено за 1d 2h 37m 0s: ICMP\nДата восстановления: 2026.12.08 14:53:19\nХост: miac-server-cupol\nСерьезность: High\nID проблемы: 1046921");
+        assertNotNull(incident.endDateTime);
+        assertEquals(LocalDateTime.of(2026,12,8,14,53,19),incident.endDateTime);
+        assertEquals(1597,incident.durationMinutes);
+        assertEquals(LocalDateTime.of(2026,12,7,12,16,19),incident.startDateTime);
+        assertEquals("miac-server-cupol",incident.hostName);
+        assertEquals("High",incident.severity);
+        assertEquals("1046921",incident.problemId);
+    }
+}
+
+
+
+src/test/java/ru/downtimejournal/ObjectGroupServiceTest.java
+
+package ru.downtimejournal.service;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import ru.downtimejournal.storage.JsonObjectGroupStorage;
+import java.nio.file.Path;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ObjectGroupServiceTest {
+    @TempDir Path temp;
+
+    private ObjectGroupService service() {
+        return new ObjectGroupService(new JsonObjectGroupStorage(temp.resolve("groups.json")));
+    }
+
+    @Test void trimsGroupNamesAndRejectsDuplicatesIgnoringCase() {
+        ObjectGroupService groups = service();
+        groups.add("  ГИС  ");
+        assertEquals("ГИС", groups.all().get(0));
+        assertThrows(IllegalArgumentException.class, () -> groups.add("гис"));
+    }
+
+    @Test void renameRejectsExistingGroupName() {
+        ObjectGroupService groups = service();
+        groups.add("ГИС");
+        groups.add("ЛВС");
+        assertThrows(IllegalArgumentException.class, () -> groups.rename("ЛВС", "гис"));
+        assertEquals(2, groups.all().size());
+    }
+
+    @Test void cannotDeleteLastGroupAndCanReloadChanges() {
+        ObjectGroupService groups = service();
+        groups.add("ГИС");
+        assertThrows(IllegalArgumentException.class, () -> groups.delete("ГИС"));
+        groups.add("ЛВС");
+        groups.delete("ЛВС");
+        assertEquals(java.util.List.of("ГИС"), service().all());
+    }
+}
+
